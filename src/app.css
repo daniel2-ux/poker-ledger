@@ -88,6 +88,10 @@ textarea { min-height: 120px; font-size: 13px; font-family: ui-monospace, Menlo,
 .player .btns.cash { align-items: center; }
 .player .btns.cash input { width: 150px; min-height: 60px; font-family: var(--num); font-size: 20px; font-weight: 600; text-align: right; }
 .player .btns.cash .btn { min-width: 0; }
+.buyins { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px 14px; }
+.buyin { display: flex; align-items: center; gap: 10px; }
+.buyin span { flex: 1; min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
+.buyin input { width: 130px; flex: none; font-family: var(--num); font-size: 20px; font-weight: 600; text-align: right; }
 table.edit td input { width: 120px; min-height: 44px; padding: 8px 10px; font-family: var(--num); font-weight: 600; text-align: right; }
 
 .settle { display: flex; flex-direction: column; gap: 10px; }

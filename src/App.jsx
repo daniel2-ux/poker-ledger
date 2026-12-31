@@ -8,7 +8,8 @@ import StarBorder from './reactbits/StarBorder.jsx';
 import ElectricBorder from './reactbits/ElectricBorder.jsx';
 import Starfield from './Starfield.jsx';
 import {
-  byNet, calc, cls, fmtDate, loadLocal, newId, norm, round2, saveLocal, signed, sortGames, summaryText, trimNum, validGame
+  amtText, buyPts, buyText, byNet, calc, cls, fmtDate, loadLocal, newId, norm, parseAmt, round2, saveLocal, signed, sortGames,
+  summaryText, trimNum, unitOf, validGame
 } from './lib.js';
 import { L, getLang, setLang, setCurrency } from './i18n.js';
 
@@ -167,10 +168,17 @@ function CopyBox({ toast, text }) {
 
 function Setup({ S, setS, pal, dark }) {
   const t = L();
+  const st = S.settings;
+  const u = unitOf(st);
+  const unitName = st.bb > 0 ? 'BB' : t.unitChips;
+  const one = st.handPoints;
   const [sel, setSel] = useState({});
+  const [amt, setAmt] = useState({}); // name -> typed opening buy-in; untouched means one hand
   const picked = S.roster.filter(n => sel[n]);
+  const buys = picked.map(n => (amt[n] === undefined ? one : parseAmt(amt[n], u)));
+  const ready = picked.length >= 2 && buys.every(b => b >= 0);
   const start = () => {
-    if (picked.length < 2) return;
+    if (!ready) return;
     setS(s => ({
       ...s,
       current: {
@@ -178,8 +186,9 @@ function Setup({ S, setS, pal, dark }) {
         startedAt: Date.now(),
         handPoints: s.settings.handPoints,
         handMoney: s.settings.handMoney,
+        bb: s.settings.bb,
         phase: 'play',
-        players: picked.map(name => ({ name, hands: 1, final: null }))
+        players: picked.map((name, i) => ({ name, buys: buys[i] > 0 ? [buys[i]] : [], final: null }))
       }
     }));
   };
@@ -215,7 +224,28 @@ function Setup({ S, setS, pal, dark }) {
           setSel(x => ({ ...x, [n]: true }));
         }}
       />
-      <Cta pal={pal} dark={dark} disabled={picked.length < 2} onClick={start}>
+      {picked.length ? (
+        <>
+          <div className="muted">{t.openBuy(unitName)}</div>
+          <div className="buyins">
+            {picked.map(name => (
+              <label key={name} className="buyin">
+                <span>{name}</span>
+                <input
+                  type="number"
+                  inputMode="decimal"
+                  min="0"
+                  step="any"
+                  aria-label={t.buyAria(name)}
+                  value={amt[name] === undefined ? String(round2(one / u)) : amt[name]}
+                  onChange={e => setAmt(x => ({ ...x, [name]: e.target.value }))}
+                />
+              </label>
+            ))}
+          </div>
+        </>
+      ) : null}
+      <Cta pal={pal} dark={dark} disabled={!ready} onClick={start}>
         {picked.length < 2 ? t.min2 : t.start(picked.length)}
       </Cta>
     </Rise>
@@ -228,14 +258,31 @@ function Play({ S, setS, pal, dark }) {
   const cur = S.current;
   const c = calc(cur);
   const upPlayers = fn => setS(s => ({ ...s, current: { ...s.current, players: fn(s.current.players) } }));
-  const bump = (name, d) =>
-    upPlayers(ps => ps.map(p => (p.name === name ? { ...p, hands: Math.max(0, p.hands + d) } : p)));
+  const u = unitOf(cur);
+  const unitName = cur.bb > 0 ? 'BB' : t.unitChips;
+  const one = cur.handPoints;
+  const addBuy = (name, pts) =>
+    upPlayers(ps => ps.map(p => (p.name === name ? { ...p, buys: [...p.buys, pts] } : p)));
+  const undoBuy = name =>
+    upPlayers(ps => ps.map(p => (p.name === name ? { ...p, buys: p.buys.slice(0, -1) } : p)));
+  // A top-up of any size: { name, draft }
+  const [buy, setBuy] = useState(null);
+  const buyValue = buy ? parseAmt(buy.draft, u) : NaN;
+  const buyOk = buyValue > 0;
+  const topUp = () => {
+    if (!buyOk) return;
+    addBuy(buy.name, buyValue);
+    setBuy(null);
+  };
+  const [joinAmt, setJoinAmt] = useState(null); // untouched means one hand
+  const joinPts = joinAmt === null ? one : parseAmt(joinAmt, u);
   const join = name => {
+    if (!(joinPts >= 0)) return false;
     if (cur.players.some(p => p.name === name)) return false;
     setS(s => ({
       ...s,
       roster: s.roster.includes(name) ? s.roster : [...s.roster, name],
-      current: { ...s.current, players: [...s.current.players, { name, hands: 1, final: null }] }
+      current: { ...s.current, players: [...s.current.players, { name, buys: joinPts > 0 ? [joinPts] : [], final: null }] }
     }));
     return true;
   };
@@ -254,14 +301,18 @@ function Play({ S, setS, pal, dark }) {
   return (
     <>
       <section className="totals">
-        <Rise i={0} className="total"><b><Num value={c.totalHands} /></b><span>{t.totHands}</span></Rise>
+        <Rise i={0} className="total">
+          <b><Num value={cur.bb > 0 ? c.totalBuyPts / cur.bb : c.totalHands} /></b><span>{cur.bb > 0 ? t.totBB : t.totHands}</span>
+        </Rise>
         <Rise i={1} className="total"><b><Num value={c.totalBuyPts} /></b><span>{t.totPts}</span></Rise>
         <Rise i={2} className="total"><b><Num value={c.bank} prefix={sym} /></b><span>{t.bankIn}</span></Rise>
       </section>
       <div className="muted">{fmtDate(cur.startedAt)}{t.started}<Rate o={cur} /></div>
       <section className="players">
         <AnimatePresence initial={true}>
-          {cur.players.map((p, i) => (
+          {cur.players.map((p, i) => {
+            const pts = c.rows[i].buyPts;
+            return (
             <motion.div
               key={p.name}
               layout
@@ -275,23 +326,25 @@ function Play({ S, setS, pal, dark }) {
                 <div className="name">{p.name}</div>
                 {p.left ? (
                   <div className="muted num">
-                    {t.leftLine[0]}{trimNum(p.final)}{t.leftLine[1]}<span className={cls(p.final - p.hands * cur.handPoints)}>{signed(p.final - p.hands * cur.handPoints)}</span>
+                    {t.leftLine[0]}{trimNum(p.final)}{t.leftLine[1]}<span className={cls(p.final - pts)}>{signed(p.final - pts)}</span>
                   </div>
-                ) : p.hands === 0 ? (
+                ) : pts === 0 ? (
                   <div className="muted">{t.dealerPlay}</div>
+                ) : p.buys.length > 1 ? (
+                  <div className="muted num">{p.buys.map(b => amtText(b, u)).join(' + ')} {unitName}</div>
                 ) : null}
               </div>
               <div className="hands">
                 <motion.span
-                  key={p.hands}
+                  key={pts}
                   className="hands-n"
                   initial={{ scale: 1.4, color: pal.gold }}
                   animate={{ scale: 1, color: pal.fg }}
                   transition={{ type: 'spring', stiffness: 520, damping: 16 }}
                 >
-                  {p.hands}
+                  {cur.bb > 0 ? amtText(pts, u) : trimNum(c.rows[i].hands)}
                 </motion.span>
-                <small>{t.handUnit}</small>
+                <small>{cur.bb > 0 ? 'BB' : t.handUnit}</small>
               </div>
               {cash && cash.name === p.name ? (
                 <form className="btns cash" onSubmit={e => { e.preventDefault(); cashOut(); }}>
@@ -309,6 +362,22 @@ function Play({ S, setS, pal, dark }) {
                   <button type="submit" className="btn primary minus" disabled={!cashOk}>{t.ok}</button>
                   <button type="button" className="btn ghost minus" onClick={() => setCash(null)}>{t.cancel}</button>
                 </form>
+              ) : buy && buy.name === p.name ? (
+                <form className="btns cash" onSubmit={e => { e.preventDefault(); topUp(); }}>
+                  <input
+                    type="number"
+                    inputMode="decimal"
+                    min="0"
+                    step="any"
+                    autoFocus
+                    placeholder={t.topUpPh(unitName)}
+                    aria-label={t.topUpAria(p.name)}
+                    value={buy.draft}
+                    onChange={e => setBuy({ name: p.name, draft: e.target.value })}
+                  />
+                  <button type="submit" className="btn primary minus" disabled={!buyOk}>{t.ok}</button>
+                  <button type="button" className="btn ghost minus" onClick={() => setBuy(null)}>{t.cancel}</button>
+                </form>
               ) : p.left ? (
                 <div className="btns">
                   <button type="button" className="btn ghost minus" onClick={() => setCash({ name: p.name, draft: String(p.final) })}>{t.editChips}</button>
@@ -316,11 +385,12 @@ function Play({ S, setS, pal, dark }) {
                 </div>
               ) : (
               <div className="btns">
-                <button type="button" className="btn ghost minus" aria-label={t.leaveAria(p.name)} onClick={() => setCash({ name: p.name, draft: '' })}>
+                <button type="button" className="btn ghost minus" aria-label={t.leaveAria(p.name)} onClick={() => { setBuy(null); setCash({ name: p.name, draft: '' }); }}>
                   {t.leave}
                 </button>
-                {p.hands <= 0 ? (
+                {p.buys.length === 0 ? (
                   <Confirm
+                    key="remove"
                     label={t.remove}
                     armedLabel={t.removeConfirm}
                     className="btn ghost minus"
@@ -328,21 +398,41 @@ function Play({ S, setS, pal, dark }) {
                     onConfirm={() => upPlayers(ps => ps.filter(x => x.name !== p.name))}
                   />
                 ) : (
-                  <motion.button type="button" whileTap={{ scale: 0.9 }} className="btn ghost" aria-label={t.minusAria(p.name)} onClick={() => bump(p.name, -1)}>
-                    −1
-                  </motion.button>
+                  <Confirm
+                    key="undo"
+                    label={t.undo}
+                    armedLabel={t.undoConfirm(`${amtText(p.buys[p.buys.length - 1], u)} ${unitName}`)}
+                    className="btn ghost minus"
+                    aria-label={t.undoAria(p.name)}
+                    onConfirm={() => undoBuy(p.name)}
+                  />
                 )}
-                <motion.button type="button" whileTap={{ scale: 0.9 }} className="btn primary" aria-label={t.plusAria(p.name)} onClick={() => bump(p.name, 1)}>
+                <button type="button" className="btn ghost minus" aria-label={t.topUpAria(p.name)} onClick={() => { setCash(null); setBuy({ name: p.name, draft: '' }); }}>
+                  {t.topUp}
+                </button>
+                <motion.button type="button" whileTap={{ scale: 0.9 }} className="btn primary" aria-label={t.plusAria(p.name)} onClick={() => addBuy(p.name, one)}>
                   +1
                 </motion.button>
               </div>
               )}
             </motion.div>
-          ))}
+            );
+          })}
         </AnimatePresence>
       </section>
       <Rise i={cur.players.length} className="panel">
         <h2>{t.lateJoin}</h2>
+        <label className="buyin">
+          <span>{t.joinBuy(unitName)}</span>
+          <input
+            type="number"
+            inputMode="decimal"
+            min="0"
+            step="any"
+            value={joinAmt === null ? String(round2(one / u)) : joinAmt}
+            onChange={e => setJoinAmt(e.target.value)}
+          />
+        </label>
         {late.length ? (
           <div className="chips">
             {late.map(n => (
@@ -417,7 +507,7 @@ function Settle({ S, setS, onSave, pal, dark }) {
           <Rise key={r.name} i={i} className="srow">
             <div>
               <div className="name">{r.name}</div>
-              <div className="muted num">{r.hands === 0 ? t.dealerSettle : t.buyLine(r.hands, trimNum(r.buyMoney))}{cur.players[i].left ? t.leftTag : ''}</div>
+              <div className="muted num">{r.buyPts === 0 ? t.dealerSettle : t.buyLine(buyText(cur, r.buyPts), trimNum(r.buyMoney))}{cur.players[i].left ? t.leftTag : ''}</div>
             </div>
             <div>
               <input
@@ -477,7 +567,7 @@ function GameTable({ g, sym }) {
             {byNet(c.rows).map(r => (
               <tr key={r.name}>
                 <td>{r.name}</td>
-                <td className="num">{r.hands}</td>
+                <td className="num">{buyText(g, r.buyPts)}</td>
                 <td className="num">{trimNum(r.final ?? 0)}</td>
                 <td className={'num ' + cls(r.netPts)}>{signed(r.netPts ?? 0)}</td>
                 <td className={'num ' + cls(r.netPts)}>{signed(r.netMoney ?? 0)}</td>
@@ -488,31 +578,42 @@ function GameTable({ g, sym }) {
         </table>
       </div>
       <div className="muted">
-        <Rate o={g} />{t.tableFoot(c.totalHands, trimNum(c.bank), trimNum(c.totalPay))}
+        <Rate o={g} />{t.tableFoot(buyText(g, c.totalBuyPts), trimNum(c.bank), trimNum(c.totalPay))}
         {c.diff !== 0 ? <span className="loss">{t.diffShort(c.diff, trimNum(Math.abs(c.diff)))}</span> : null}
       </div>
     </>
   );
 }
 
-// Fix a wrong number in a saved game: hands and final stack per player.
+// Fix a wrong number in a saved game: total buy-in and final stack per player.
 function GameEditor({ g, onSave, onCancel }) {
   const t = L();
-  const [rows, setRows] = useState(() => g.players.map(p => ({ name: p.name, hands: String(p.hands), final: String(p.final ?? 0) })));
+  const u = unitOf(g);
+  const [rows, setRows] = useState(() =>
+    g.players.map(p => ({ name: p.name, buy: String(round2(buyPts(p, g.handPoints) / u)), final: String(p.final ?? 0) }))
+  );
   const set = (i, key, v) => setRows(rs => rs.map((r, j) => (j === i ? { ...r, [key]: v } : r)));
-  const parsed = rows.map(r => ({
-    name: r.name,
-    hands: r.hands.trim() === '' ? NaN : Number(r.hands),
-    final: r.final.trim() === '' ? NaN : Math.round(Number(r.final))
-  }));
-  const ok = parsed.every(p => Number.isInteger(p.hands) && p.hands >= 0 && isFinite(p.final) && p.final >= 0);
-  const c = ok ? calc({ ...g, players: parsed }) : null;
+  // An untouched buy-in keeps its list of purchases; a changed one becomes a single amount.
+  const parsed = rows.map((r, i) => {
+    const old = g.players[i];
+    const pts = r.buy === String(round2(buyPts(old, g.handPoints) / u)) ? buyPts(old, g.handPoints) : parseAmt(r.buy, u);
+    const kept = pts === buyPts(old, g.handPoints) && Array.isArray(old.buys);
+    return {
+      name: r.name,
+      pts,
+      buys: kept ? old.buys : pts > 0 ? [pts] : [],
+      final: r.final.trim() === '' ? NaN : Math.round(Number(r.final))
+    };
+  });
+  const ok = parsed.every(p => p.pts >= 0 && isFinite(p.final) && p.final >= 0);
+  const players = parsed.map(({ name, buys, final }) => ({ name, buys, final }));
+  const c = ok ? calc({ ...g, players }) : null;
   return (
     <>
       <div className="tscroll">
         <table className="edit">
           <thead>
-            <tr><th>{t.thPlayer}</th><th>{t.thHands}</th><th>{t.finalChips}</th><th>{t.net}</th></tr>
+            <tr><th>{t.thPlayer}</th><th>{t.thBuyIn(g.bb > 0 ? 'BB' : t.unitChips)}</th><th>{t.finalChips}</th><th>{t.net}</th></tr>
           </thead>
           <tbody>
             {rows.map((r, i) => {
@@ -520,7 +621,7 @@ function GameEditor({ g, onSave, onCancel }) {
               return (
                 <tr key={r.name}>
                   <td>{r.name}</td>
-                  <td><input type="number" inputMode="numeric" min="0" step="1" aria-label={t.handsAria(r.name)} value={r.hands} onChange={e => set(i, 'hands', e.target.value)} /></td>
+                  <td><input type="number" inputMode="decimal" min="0" step="any" aria-label={t.buyAria(r.name)} value={r.buy} onChange={e => set(i, 'buy', e.target.value)} /></td>
                   <td><input type="number" inputMode="numeric" min="0" step="1" aria-label={t.finalAria(r.name)} value={r.final} onChange={e => set(i, 'final', e.target.value)} /></td>
                   <td className={'num ' + (row ? cls(row.netPts) : '')}>{row ? signed(row.netPts) : '—'}</td>
                 </tr>
@@ -539,7 +640,7 @@ function GameEditor({ g, onSave, onCancel }) {
         </div>
       )}
       <div className="row">
-        <button type="button" className="btn primary" disabled={!ok} onClick={() => ok && onSave({ ...g, diff: c.diff, players: parsed })}>
+        <button type="button" className="btn primary" disabled={!ok} onClick={() => ok && onSave({ ...g, diff: c.diff, players })}>
           {t.saveEdit}
         </button>
         <button type="button" className="btn ghost" onClick={onCancel}>{t.cancel}</button>
@@ -605,7 +706,7 @@ function History({ G, setG, open, setOpen, sym }) {
               transition={{ delay: Math.min(i + 1, 10) * 0.045, duration: 0.35 }}
             >
               <button type="button" className="head" aria-expanded={isOpen} onClick={() => setOpen(isOpen ? null : g.id)}>
-                <span className="when num">{fmtDate(g.endedAt)}{t.gameHead(g.players.length, c.totalHands)}</span>
+                <span className="when num">{fmtDate(g.endedAt)}{t.gameHead(g.players.length, buyText(g, c.totalBuyPts))}</span>
                 <span className="nets">
                   {byNet(c.rows).map(r => (
                     <span key={r.name}>{r.name} <b className={'num ' + cls(r.netPts)}>{signed(r.netPts ?? 0)}</b></span>
@@ -660,9 +761,11 @@ function History({ G, setG, open, setOpen, sym }) {
   );
 }
 
-function SettingNumber({ id, label, value, onCommit, decimal }) {
-  const [draft, setDraft] = useState(String(value));
-  useEffect(() => setDraft(String(value)), [value]);
+// `optional` fields may be left empty, which commits 0 (meaning "not set").
+function SettingNumber({ id, label, value, onCommit, decimal, optional }) {
+  const show = v => (optional && !v ? '' : String(v));
+  const [draft, setDraft] = useState(show(value));
+  useEffect(() => setDraft(show(value)), [value]);
   return (
     <div className="field">
       <label htmlFor={id}>{label}</label>
@@ -676,9 +779,10 @@ function SettingNumber({ id, label, value, onCommit, decimal }) {
         onChange={e => setDraft(e.target.value)}
         onBlur={() => {
           const n = Number(draft);
-          if (isFinite(n) && n > 0) onCommit(n);
+          if (optional && draft.trim() === '') onCommit(0);
+          else if (isFinite(n) && n > 0) onCommit(n);
           else {
-            setDraft(String(value));
+            setDraft(show(value));
             onCommit(null);
           }
         }}
@@ -729,6 +833,10 @@ function Config({ S, setS, G, setG }) {
           <SettingNumber id="set-money" label={t.moneyPer} value={S.settings.handMoney} onCommit={setSetting('handMoney')} decimal />
         </div>
         <div className="muted">{t.ratioHint}</div>
+        <div className="row">
+          <SettingNumber id="set-bb" label={t.bbPer} value={S.settings.bb} onCommit={setSetting('bb')} optional />
+        </div>
+        <div className="muted">{t.buyHint}</div>
         <h2>{t.currency}</h2>
         <div className="chips">
           {['¥', '$', '€', '£'].map(c => (
@@ -825,8 +933,9 @@ export default function App() {
       endedAt: Date.now(),
       handPoints: cur.handPoints,
       handMoney: cur.handMoney,
+      bb: cur.bb || 0,
       diff: c.diff,
-      players: cur.players.map(p => ({ name: p.name, hands: p.hands, final: p.final }))
+      players: cur.players.map(p => ({ name: p.name, buys: p.buys, final: p.final }))
     };
     setG(gs => sortGames([g, ...gs.filter(x => x.id !== g.id)]));
     setS(s => ({ ...s, current: null }));
