@@ -8,8 +8,8 @@ import StarBorder from './reactbits/StarBorder.jsx';
 import ElectricBorder from './reactbits/ElectricBorder.jsx';
 import Starfield from './Starfield.jsx';
 import {
-  amtText, buyPts, buyText, byNet, calc, cls, fmtDate, loadLocal, newId, norm, parseAmt, round2, saveLocal, signed, sortGames,
-  summaryText, trimNum, unitOf, validGame
+  buyTotal, byNet, calc, cleanGames, cls, fmtDate, loadLocal, money, newId, norm, parseAmt, round2, saveLocal, smoney, sortGames,
+  summaryText, trimNum
 } from './lib.js';
 import { L, getLang, setLang, setCurrency } from './i18n.js';
 
@@ -121,12 +121,16 @@ function Cta({ pal, dark, children, ...rest }) {
   );
 }
 
-function Rate({ o }) {
-  return (
-    <>
-      {L().rate[0]}<span className="num">{trimNum(o.handPoints)}</span>{L().rate[1]}<span className="num">{trimNum(o.handMoney)}</span>{L().rate[2]}
-    </>
-  );
+// The current time, refreshed every second while `on`.
+function useNow(on) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    if (!on) return undefined;
+    setNow(Date.now());
+    const id = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [on]);
+  return now;
 }
 
 function NameForm({ placeholder = L().newPlayer, button, onAdd }) {
@@ -168,14 +172,11 @@ function CopyBox({ toast, text }) {
 
 function Setup({ S, setS, pal, dark }) {
   const t = L();
-  const st = S.settings;
-  const u = unitOf(st);
-  const unitName = st.bb > 0 ? 'BB' : t.unitChips;
-  const one = st.handPoints;
+  const one = S.settings.buyIn;
   const [sel, setSel] = useState({});
-  const [amt, setAmt] = useState({}); // name -> typed opening buy-in; untouched means one hand
+  const [amt, setAmt] = useState({}); // name -> typed opening buy-in; untouched means the usual amount
   const picked = S.roster.filter(n => sel[n]);
-  const buys = picked.map(n => (amt[n] === undefined ? one : parseAmt(amt[n], u)));
+  const buys = picked.map(n => (amt[n] === undefined ? one : parseAmt(amt[n])));
   const ready = picked.length >= 2 && buys.every(b => b >= 0);
   const start = () => {
     if (!ready) return;
@@ -184,9 +185,6 @@ function Setup({ S, setS, pal, dark }) {
       current: {
         id: newId(),
         startedAt: Date.now(),
-        handPoints: s.settings.handPoints,
-        handMoney: s.settings.handMoney,
-        bb: s.settings.bb,
         phase: 'play',
         players: picked.map((name, i) => ({ name, buys: buys[i] > 0 ? [buys[i]] : [], final: null }))
       }
@@ -195,7 +193,7 @@ function Setup({ S, setS, pal, dark }) {
   return (
     <Rise className="panel">
       <h2>{t.newGame}</h2>
-      <div className="muted"><Rate o={S.settings} />{t.setupHint}</div>
+      <div className="muted">{t.setupHint}</div>
       {S.roster.length ? (
         <>
           <div className="muted">{t.pickHint}</div>
@@ -226,7 +224,7 @@ function Setup({ S, setS, pal, dark }) {
       />
       {picked.length ? (
         <>
-          <div className="muted">{t.openBuy(unitName)}</div>
+          <div className="muted">{t.openBuy}</div>
           <div className="buyins">
             {picked.map(name => (
               <label key={name} className="buyin">
@@ -237,7 +235,7 @@ function Setup({ S, setS, pal, dark }) {
                   min="0"
                   step="any"
                   aria-label={t.buyAria(name)}
-                  value={amt[name] === undefined ? String(round2(one / u)) : amt[name]}
+                  value={amt[name] === undefined ? String(one) : amt[name]}
                   onChange={e => setAmt(x => ({ ...x, [name]: e.target.value }))}
                 />
               </label>
@@ -252,44 +250,48 @@ function Setup({ S, setS, pal, dark }) {
   );
 }
 
+const clock = ms => {
+  const s = Math.max(0, Math.ceil(ms / 1000));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+};
+
 function Play({ S, setS, pal, dark }) {
   const t = L();
   const sym = S.settings.currency;
   const cur = S.current;
   const c = calc(cur);
+  const one = S.settings.buyIn;
+  const now = useNow(!!cur.bombAt);
   const upPlayers = fn => setS(s => ({ ...s, current: { ...s.current, players: fn(s.current.players) } }));
-  const u = unitOf(cur);
-  const unitName = cur.bb > 0 ? 'BB' : t.unitChips;
-  const one = cur.handPoints;
-  const addBuy = (name, pts) =>
-    upPlayers(ps => ps.map(p => (p.name === name ? { ...p, buys: [...p.buys, pts] } : p)));
+  const addBuy = (name, v) =>
+    upPlayers(ps => ps.map(p => (p.name === name ? { ...p, buys: [...p.buys, v] } : p)));
   const undoBuy = name =>
     upPlayers(ps => ps.map(p => (p.name === name ? { ...p, buys: p.buys.slice(0, -1) } : p)));
   // A top-up of any size: { name, draft }
   const [buy, setBuy] = useState(null);
-  const buyValue = buy ? parseAmt(buy.draft, u) : NaN;
+  const buyValue = buy ? parseAmt(buy.draft) : NaN;
   const buyOk = buyValue > 0;
   const topUp = () => {
     if (!buyOk) return;
     addBuy(buy.name, buyValue);
     setBuy(null);
   };
-  const [joinAmt, setJoinAmt] = useState(null); // untouched means one hand
-  const joinPts = joinAmt === null ? one : parseAmt(joinAmt, u);
+  const [joinAmt, setJoinAmt] = useState(null); // untouched means the usual amount
+  const joinValue = joinAmt === null ? one : parseAmt(joinAmt);
   const join = name => {
-    if (!(joinPts >= 0)) return false;
+    if (!(joinValue >= 0)) return false;
     if (cur.players.some(p => p.name === name)) return false;
     setS(s => ({
       ...s,
       roster: s.roster.includes(name) ? s.roster : [...s.roster, name],
-      current: { ...s.current, players: [...s.current.players, { name, buys: joinPts > 0 ? [joinPts] : [], final: null }] }
+      current: { ...s.current, players: [...s.current.players, { name, buys: joinValue > 0 ? [joinValue] : [], final: null }] }
     }));
     return true;
   };
-  // Someone leaving early: record their stack now so it is already filled in at settlement.
+  // Someone leaving early: record what they take now so it is already filled in at settlement.
   const [cash, setCash] = useState(null); // { name, draft }
-  const cashValue = cash && cash.draft.trim() !== '' ? Math.round(Number(cash.draft)) : NaN;
-  const cashOk = isFinite(cashValue) && cashValue >= 0;
+  const cashValue = cash ? parseAmt(cash.draft) : NaN;
+  const cashOk = cashValue >= 0;
   const cashOut = () => {
     if (!cashOk) return;
     upPlayers(ps => ps.map(p => (p.name === cash.name ? { ...p, final: cashValue, left: true } : p)));
@@ -301,17 +303,29 @@ function Play({ S, setS, pal, dark }) {
   return (
     <>
       <section className="totals">
-        <Rise i={0} className="total">
-          <b><Num value={cur.bb > 0 ? c.totalBuyPts / cur.bb : c.totalHands} /></b><span>{cur.bb > 0 ? t.totBB : t.totHands}</span>
-        </Rise>
-        <Rise i={1} className="total"><b><Num value={c.totalBuyPts} /></b><span>{t.totPts}</span></Rise>
-        <Rise i={2} className="total"><b><Num value={c.bank} prefix={sym} /></b><span>{t.bankIn}</span></Rise>
+        <Rise i={0} className="total"><b><Num value={c.totalBuy} prefix={sym} /></b><span>{t.bankIn}</span></Rise>
+        <Rise i={1} className="total"><b><Num value={c.count} /></b><span>{t.totBuys}</span></Rise>
+        {cur.bombAt ? (
+          <Rise i={2} className="total"><b>{clock(Math.min(cur.bombAt - now, cur.bombEvery * 60000))}</b><span>{t.bombTile}</span></Rise>
+        ) : null}
       </section>
-      <div className="muted">{fmtDate(cur.startedAt)}{t.started}<Rate o={cur} /></div>
+      {cur.bombAt && now >= cur.bombAt ? (
+        <div className="bombbar" role="status">
+          <span>{t.bombBody}</span>
+          <button
+            type="button"
+            className="btn primary"
+            onClick={() => setS(s => ({ ...s, current: { ...s.current, bombSeen: false, bombAt: Date.now() + s.current.bombEvery * 60000 } }))}
+          >
+            {t.bombDone}
+          </button>
+        </div>
+      ) : null}
+      <div className="muted">{fmtDate(cur.startedAt)}{t.started}</div>
       <section className="players">
         <AnimatePresence initial={true}>
           {cur.players.map((p, i) => {
-            const pts = c.rows[i].buyPts;
+            const bought = c.rows[i].buy;
             return (
             <motion.div
               key={p.name}
@@ -326,33 +340,32 @@ function Play({ S, setS, pal, dark }) {
                 <div className="name">{p.name}</div>
                 {p.left ? (
                   <div className="muted num">
-                    {t.leftLine[0]}{trimNum(p.final)}{t.leftLine[1]}<span className={cls(p.final - pts)}>{signed(p.final - pts)}</span>
+                    {t.leftLine[0]}{money(p.final)}{t.leftLine[1]}<span className={cls(p.final - bought)}>{smoney(p.final - bought)}</span>
                   </div>
-                ) : pts === 0 ? (
+                ) : bought === 0 ? (
                   <div className="muted">{t.dealerPlay}</div>
                 ) : p.buys.length > 1 ? (
-                  <div className="muted num">{p.buys.map(b => amtText(b, u)).join(' + ')} {unitName}</div>
+                  <div className="muted num">{p.buys.map(trimNum).join(' + ')}</div>
                 ) : null}
               </div>
               <div className="hands">
                 <motion.span
-                  key={pts}
+                  key={bought}
                   className="hands-n"
                   initial={{ scale: 1.4, color: pal.gold }}
                   animate={{ scale: 1, color: pal.fg }}
                   transition={{ type: 'spring', stiffness: 520, damping: 16 }}
                 >
-                  {cur.bb > 0 ? amtText(pts, u) : trimNum(c.rows[i].hands)}
+                  {money(bought)}
                 </motion.span>
-                <small>{cur.bb > 0 ? 'BB' : t.handUnit}</small>
               </div>
               {cash && cash.name === p.name ? (
                 <form className="btns cash" onSubmit={e => { e.preventDefault(); cashOut(); }}>
                   <input
                     type="number"
-                    inputMode="numeric"
+                    inputMode="decimal"
                     min="0"
-                    step="1"
+                    step="any"
                     autoFocus
                     placeholder={t.cashPh}
                     aria-label={t.cashAria(p.name)}
@@ -370,7 +383,7 @@ function Play({ S, setS, pal, dark }) {
                     min="0"
                     step="any"
                     autoFocus
-                    placeholder={t.topUpPh(unitName)}
+                    placeholder={t.topUpPh}
                     aria-label={t.topUpAria(p.name)}
                     value={buy.draft}
                     onChange={e => setBuy({ name: p.name, draft: e.target.value })}
@@ -380,7 +393,7 @@ function Play({ S, setS, pal, dark }) {
                 </form>
               ) : p.left ? (
                 <div className="btns">
-                  <button type="button" className="btn ghost minus" onClick={() => setCash({ name: p.name, draft: String(p.final) })}>{t.editChips}</button>
+                  <button type="button" className="btn ghost minus" onClick={() => setCash({ name: p.name, draft: String(p.final) })}>{t.editCash}</button>
                   <button type="button" className="btn ghost minus" onClick={() => comeBack(p.name)}>{t.backIn}</button>
                 </div>
               ) : (
@@ -401,7 +414,7 @@ function Play({ S, setS, pal, dark }) {
                   <Confirm
                     key="undo"
                     label={t.undo}
-                    armedLabel={t.undoConfirm(`${amtText(p.buys[p.buys.length - 1], u)} ${unitName}`)}
+                    armedLabel={t.undoConfirm(money(p.buys[p.buys.length - 1]))}
                     className="btn ghost minus"
                     aria-label={t.undoAria(p.name)}
                     onConfirm={() => undoBuy(p.name)}
@@ -410,8 +423,8 @@ function Play({ S, setS, pal, dark }) {
                 <button type="button" className="btn ghost minus" aria-label={t.topUpAria(p.name)} onClick={() => { setCash(null); setBuy({ name: p.name, draft: '' }); }}>
                   {t.topUp}
                 </button>
-                <motion.button type="button" whileTap={{ scale: 0.9 }} className="btn primary" aria-label={t.plusAria(p.name)} onClick={() => addBuy(p.name, one)}>
-                  +1
+                <motion.button type="button" whileTap={{ scale: 0.9 }} className="btn primary" aria-label={t.plusAria(p.name, money(one))} onClick={() => addBuy(p.name, one)}>
+                  +{trimNum(one)}
                 </motion.button>
               </div>
               )}
@@ -423,13 +436,13 @@ function Play({ S, setS, pal, dark }) {
       <Rise i={cur.players.length} className="panel">
         <h2>{t.lateJoin}</h2>
         <label className="buyin">
-          <span>{t.joinBuy(unitName)}</span>
+          <span>{t.joinBuy}</span>
           <input
             type="number"
             inputMode="decimal"
             min="0"
             step="any"
-            value={joinAmt === null ? String(round2(one / u)) : joinAmt}
+            value={joinAmt === null ? String(one) : joinAmt}
             onChange={e => setJoinAmt(e.target.value)}
           />
         </label>
@@ -458,79 +471,66 @@ function Play({ S, setS, pal, dark }) {
 
 function Settle({ S, setS, onSave, pal, dark }) {
   const t = L();
-  const sym = S.settings.currency;
   const cur = S.current;
   const c = calc(cur);
   const { toast, text, copy } = useCopy();
   const setFinal = (name, raw) => {
-    const v = raw.trim();
-    const n = v === '' ? null : Math.round(Number(v));
-    const final = n === null || !isFinite(n) || n < 0 ? null : n;
+    const n = parseAmt(raw);
+    const final = n >= 0 ? n : null;
     setS(s => ({
       ...s,
       current: { ...s.current, players: s.current.players.map(p => (p.name === name ? { ...p, final, left: final === null ? false : p.left } : p)) }
     }));
   };
-  // Once every stack is in, the biggest winner's row gets the electric border.
-  const top = c.allFilled ? Math.max(...c.rows.map(r => r.netPts)) : 0;
+  // Once every amount is in, the biggest winner's row gets the electric border.
+  const top = c.allFilled ? Math.max(...c.rows.map(r => r.net)) : 0;
   let banner;
   if (!c.allFilled) {
     banner = (
       <div className="banner wait" role="status">
-        {t.waitBanner(trimNum(c.totalFinal), trimNum(c.totalBuyPts))}
+        {t.waitBanner(money(c.totalFinal), money(c.totalBuy))}
       </div>
     );
   } else if (c.diff === 0) {
     banner = (
       <motion.div className="banner ok" role="status" initial={{ scale: 0.96 }} animate={{ scale: 1 }} transition={{ type: 'spring', stiffness: 400, damping: 14 }}>
-        <ShinyText
-          text={t.okBanner(trimNum(c.totalFinal), trimNum(c.totalPay))}
-          color={pal.win}
-          shineColor={pal.shine}
-          speed={2.5}
-        />
+        <ShinyText text={t.okBanner(money(c.totalFinal))} color={pal.win} shineColor={pal.shine} speed={2.5} />
       </motion.div>
     );
   } else {
     banner = (
       <motion.div className="banner bad" role="status" initial={{ x: -8 }} animate={{ x: 0 }} transition={{ type: 'spring', stiffness: 600, damping: 8 }}>
-        {t.badBanner(c.diff, trimNum(Math.abs(c.diff)), trimNum(c.totalFinal), trimNum(c.totalBuyPts), true)}
+        {t.badBanner(c.diff, money(Math.abs(c.diff)), money(c.totalFinal), money(c.totalBuy), true)}
       </motion.div>
     );
   }
   return (
     <>
       <h2>{t.settleTitle}</h2>
-      <div className="muted"><Rate o={cur} /></div>
       <section className="settle">
         {c.rows.map((r, i) => (
           <Rise key={r.name} i={i} className="srow">
             <div>
               <div className="name">{r.name}</div>
-              <div className="muted num">{r.buyPts === 0 ? t.dealerSettle : t.buyLine(buyText(cur, r.buyPts), trimNum(r.buyMoney))}{cur.players[i].left ? t.leftTag : ''}</div>
+              <div className="muted num">{r.buy === 0 ? t.dealerSettle : t.buyLine(money(r.buy))}{cur.players[i].left ? t.leftTag : ''}</div>
             </div>
             <div>
               <input
                 type="number"
-                inputMode="numeric"
+                inputMode="decimal"
                 min="0"
-                step="1"
-                placeholder={t.finalChips}
+                step="any"
+                placeholder={t.finalAmt}
                 aria-label={t.finalAria(r.name)}
-                value={r.filled ? r.final : ''}
+                defaultValue={r.filled ? r.final : ''}
                 onChange={e => setFinal(r.name, e.target.value)}
               />
             </div>
             <div className="cell">
               <div className="lab">{t.net}</div>
-              <div className={'val ' + (r.filled ? cls(r.netPts) : '')}>{r.filled ? signed(r.netPts) : '—'}</div>
-              <div className="sub">{r.filled ? t.money(signed(r.netMoney)) : ''}</div>
+              <div className={'val ' + (r.filled ? cls(r.net) : '')}>{r.filled ? smoney(r.net) : '—'}</div>
             </div>
-            <div className="cell pay">
-              <div className="lab">{t.bankerPays}</div>
-              <div className="val">{r.filled ? <Num value={r.pay} prefix={sym} /> : '—'}</div>
-            </div>
-            {top > 0 && r.netPts === top ? (
+            {top > 0 && r.net === top ? (
               <ElectricBorder className="zap" color={pal.gold} borderRadius={14} thickness={1.4} glow={0.7} interactive={false} />
             ) : null}
           </Rise>
@@ -553,7 +553,7 @@ function Settle({ S, setS, onSave, pal, dark }) {
   );
 }
 
-function GameTable({ g, sym }) {
+function GameTable({ g }) {
   const t = L();
   const c = calc(g);
   return (
@@ -561,51 +561,44 @@ function GameTable({ g, sym }) {
       <div className="tscroll">
         <table>
           <thead>
-            <tr><th>{t.thPlayer}</th><th>{t.thHands}</th><th>{t.finalChips}</th><th>{t.net}</th><th>{t.thNetMoney}</th><th>{t.bankerPays}</th></tr>
+            <tr><th>{t.thPlayer}</th><th>{t.thBuy}</th><th>{t.finalAmt}</th><th>{t.net}</th></tr>
           </thead>
           <tbody>
             {byNet(c.rows).map(r => (
               <tr key={r.name}>
                 <td>{r.name}</td>
-                <td className="num">{buyText(g, r.buyPts)}</td>
-                <td className="num">{trimNum(r.final ?? 0)}</td>
-                <td className={'num ' + cls(r.netPts)}>{signed(r.netPts ?? 0)}</td>
-                <td className={'num ' + cls(r.netPts)}>{signed(r.netMoney ?? 0)}</td>
-                <td className="num">{sym}{trimNum(r.pay ?? 0)}</td>
+                <td className="num">{money(r.buy)}</td>
+                <td className="num">{money(r.final ?? 0)}</td>
+                <td className={'num ' + cls(r.net)}>{smoney(r.net ?? 0)}</td>
               </tr>
             ))}
           </tbody>
         </table>
       </div>
       <div className="muted">
-        <Rate o={g} />{t.tableFoot(buyText(g, c.totalBuyPts), trimNum(c.bank), trimNum(c.totalPay))}
-        {c.diff !== 0 ? <span className="loss">{t.diffShort(c.diff, trimNum(Math.abs(c.diff)))}</span> : null}
+        {t.tableFoot(money(c.totalBuy), money(c.totalFinal))}
+        {c.diff !== 0 ? <span className="loss">{t.diffShort(c.diff, money(Math.abs(c.diff)))}</span> : null}
       </div>
     </>
   );
 }
 
-// Fix a wrong number in a saved game: total buy-in and final stack per player.
+// Fix a wrong number in a saved game: total buy-in and final amount per player.
 function GameEditor({ g, onSave, onCancel }) {
   const t = L();
-  const u = unitOf(g);
-  const [rows, setRows] = useState(() =>
-    g.players.map(p => ({ name: p.name, buy: String(round2(buyPts(p, g.handPoints) / u)), final: String(p.final ?? 0) }))
-  );
+  const [rows, setRows] = useState(() => g.players.map(p => ({ name: p.name, buy: String(buyTotal(p)), final: String(p.final ?? 0) })));
   const set = (i, key, v) => setRows(rs => rs.map((r, j) => (j === i ? { ...r, [key]: v } : r)));
-  // An untouched buy-in keeps its list of purchases; a changed one becomes a single amount.
+  // An unchanged buy-in keeps its list of purchases; a changed one becomes a single amount.
   const parsed = rows.map((r, i) => {
-    const old = g.players[i];
-    const pts = r.buy === String(round2(buyPts(old, g.handPoints) / u)) ? buyPts(old, g.handPoints) : parseAmt(r.buy, u);
-    const kept = pts === buyPts(old, g.handPoints) && Array.isArray(old.buys);
+    const buy = parseAmt(r.buy);
     return {
       name: r.name,
-      pts,
-      buys: kept ? old.buys : pts > 0 ? [pts] : [],
-      final: r.final.trim() === '' ? NaN : Math.round(Number(r.final))
+      buy,
+      buys: buy === buyTotal(g.players[i]) ? g.players[i].buys : buy > 0 ? [buy] : [],
+      final: parseAmt(r.final)
     };
   });
-  const ok = parsed.every(p => p.pts >= 0 && isFinite(p.final) && p.final >= 0);
+  const ok = parsed.every(p => p.buy >= 0 && p.final >= 0);
   const players = parsed.map(({ name, buys, final }) => ({ name, buys, final }));
   const c = ok ? calc({ ...g, players }) : null;
   return (
@@ -613,7 +606,7 @@ function GameEditor({ g, onSave, onCancel }) {
       <div className="tscroll">
         <table className="edit">
           <thead>
-            <tr><th>{t.thPlayer}</th><th>{t.thBuyIn(g.bb > 0 ? 'BB' : t.unitChips)}</th><th>{t.finalChips}</th><th>{t.net}</th></tr>
+            <tr><th>{t.thPlayer}</th><th>{t.thBuy}</th><th>{t.finalAmt}</th><th>{t.net}</th></tr>
           </thead>
           <tbody>
             {rows.map((r, i) => {
@@ -622,8 +615,8 @@ function GameEditor({ g, onSave, onCancel }) {
                 <tr key={r.name}>
                   <td>{r.name}</td>
                   <td><input type="number" inputMode="decimal" min="0" step="any" aria-label={t.buyAria(r.name)} value={r.buy} onChange={e => set(i, 'buy', e.target.value)} /></td>
-                  <td><input type="number" inputMode="numeric" min="0" step="1" aria-label={t.finalAria(r.name)} value={r.final} onChange={e => set(i, 'final', e.target.value)} /></td>
-                  <td className={'num ' + (row ? cls(row.netPts) : '')}>{row ? signed(row.netPts) : '—'}</td>
+                  <td><input type="number" inputMode="decimal" min="0" step="any" aria-label={t.finalAria(r.name)} value={r.final} onChange={e => set(i, 'final', e.target.value)} /></td>
+                  <td className={'num ' + (row ? cls(row.net) : '')}>{row ? smoney(row.net) : '—'}</td>
                 </tr>
               );
             })}
@@ -633,10 +626,10 @@ function GameEditor({ g, onSave, onCancel }) {
       {!ok ? (
         <div className="banner wait" role="status">{t.editInvalid}</div>
       ) : c.diff === 0 ? (
-        <div className="banner ok" role="status">{t.editOk(trimNum(c.totalFinal))}</div>
+        <div className="banner ok" role="status">{t.editOk(money(c.totalFinal))}</div>
       ) : (
         <div className="banner bad" role="status">
-          {t.badBanner(c.diff, trimNum(Math.abs(c.diff)), trimNum(c.totalFinal), trimNum(c.totalBuyPts), false)}
+          {t.badBanner(c.diff, money(Math.abs(c.diff)), money(c.totalFinal), money(c.totalBuy), false)}
         </div>
       )}
       <div className="row">
@@ -649,7 +642,86 @@ function GameEditor({ g, onSave, onCancel }) {
   );
 }
 
-function History({ G, setG, open, setOpen, sym }) {
+// The bomb pot notice: shown over every screen once the timer runs out. Dismissing it leaves a
+// bar on the game screen, so top-ups still work while the hand is played.
+function beep() {
+  try {
+    if (navigator.vibrate) navigator.vibrate([200, 100, 200]);
+    const A = window.AudioContext || window.webkitAudioContext;
+    const ctx = new A();
+    [0, 0.25, 0.5].forEach(at => {
+      const o = ctx.createOscillator();
+      const g = ctx.createGain();
+      o.frequency.value = 880;
+      g.gain.value = 0.15;
+      o.connect(g).connect(ctx.destination);
+      o.start(ctx.currentTime + at);
+      o.stop(ctx.currentTime + at + 0.15);
+    });
+    setTimeout(() => ctx.close(), 1200);
+  } catch (e) {
+    /* no sound available */
+  }
+}
+
+function BombAlert({ S, setS }) {
+  const t = L();
+  const cur = S.current;
+  const on = !!(cur && cur.phase === 'play' && cur.bombAt);
+  const now = useNow(on);
+  const due = on && now >= cur.bombAt;
+  useEffect(() => {
+    if (due && !cur.bombSeen) beep();
+  }, [due]);
+  const seen = () => setS(s => (s.current ? { ...s, current: { ...s.current, bombSeen: true } } : s));
+  // Keep the screen on while the timer runs, otherwise a sleeping tablet would miss the notice.
+  useEffect(() => {
+    if (!on || !navigator.wakeLock) return undefined;
+    let lock = null;
+    let ended = false;
+    const take = async () => {
+      if (document.visibilityState !== 'visible') return;
+      try {
+        const l = await navigator.wakeLock.request('screen');
+        if (ended) l.release();
+        else lock = l;
+      } catch (e) {
+        /* refused, e.g. low battery */
+      }
+    };
+    take();
+    document.addEventListener('visibilitychange', take);
+    return () => {
+      ended = true;
+      document.removeEventListener('visibilitychange', take);
+      if (lock) lock.release();
+    };
+  }, [on]);
+  return (
+    <AnimatePresence>
+      {due && !cur.bombSeen ? (
+        <motion.div className="veil" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
+          <motion.div
+            className="bomb"
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="bomb-title"
+            aria-describedby="bomb-body"
+            initial={{ scale: 0.8 }}
+            animate={{ scale: 1 }}
+            transition={{ type: 'spring', stiffness: 380, damping: 14 }}
+          >
+            <h2 id="bomb-title">{t.bombTitle}</h2>
+            <p id="bomb-body">{t.bombBody}</p>
+            <button type="button" className="btn primary" autoFocus onClick={seen}>{t.bombOk}</button>
+          </motion.div>
+        </motion.div>
+      ) : null}
+    </AnimatePresence>
+  );
+}
+
+function History({ G, setG, open, setOpen }) {
   const t = L();
   const { toast, text, copy } = useCopy();
   const [editing, setEditing] = useState(null);
@@ -658,7 +730,7 @@ function History({ G, setG, open, setOpen, sym }) {
     G.forEach(g =>
       calc(g).rows.forEach(r => {
         const t = tot[r.name] || (tot[r.name] = { name: r.name, money: 0, games: 0 });
-        t.money += r.netMoney || 0;
+        t.money += r.net || 0;
         t.games++;
       })
     );
@@ -683,7 +755,7 @@ function History({ G, setG, open, setOpen, sym }) {
                 <tr key={t.name}>
                   <td>{t.name}</td>
                   <td className="num">{t.games}</td>
-                  <td className={'num ' + cls(t.money)}>{signed(t.money)}</td>
+                  <td className={'num ' + cls(t.money)}>{smoney(t.money)}</td>
                 </tr>
               ))}
             </tbody>
@@ -706,10 +778,10 @@ function History({ G, setG, open, setOpen, sym }) {
               transition={{ delay: Math.min(i + 1, 10) * 0.045, duration: 0.35 }}
             >
               <button type="button" className="head" aria-expanded={isOpen} onClick={() => setOpen(isOpen ? null : g.id)}>
-                <span className="when num">{fmtDate(g.endedAt)}{t.gameHead(g.players.length, buyText(g, c.totalBuyPts))}</span>
+                <span className="when num">{fmtDate(g.endedAt)}{t.gameHead(g.players.length, money(c.totalBuy))}</span>
                 <span className="nets">
                   {byNet(c.rows).map(r => (
-                    <span key={r.name}>{r.name} <b className={'num ' + cls(r.netPts)}>{signed(r.netPts ?? 0)}</b></span>
+                    <span key={r.name}>{r.name} <b className={'num ' + cls(r.net)}>{smoney(r.net ?? 0)}</b></span>
                   ))}
                 </span>
               </button>
@@ -734,7 +806,7 @@ function History({ G, setG, open, setOpen, sym }) {
                         />
                       ) : (
                       <>
-                      <GameTable g={g} sym={sym} />
+                      <GameTable g={g} />
                       <div className="row">
                         <button type="button" className="btn ghost" onClick={() => setEditing(g.id)}>{t.editData}</button>
                         <button type="button" className="btn ghost" onClick={() => copy(summaryText(g))}>{t.copySummary}</button>
@@ -799,7 +871,7 @@ function Config({ S, setS, G, setG }) {
     if (n === null) return setToast(t.needPositive);
     if (n === S.settings[key]) return undefined;
     setS(s => ({ ...s, settings: { ...s.settings, [key]: n } }));
-    return setToast(t.savedNext);
+    return setToast(t.saved);
   };
   const exportAll = async () => {
     const text = JSON.stringify({ app: 'poker-ledger', version: 1, exportedAt: Date.now(), state: S, games: G });
@@ -815,7 +887,7 @@ function Config({ S, setS, G, setG }) {
     try {
       const d = JSON.parse(box);
       if (!d || !d.state || !Array.isArray(d.games)) throw new Error('shape');
-      const games = sortGames(d.games.filter(validGame));
+      const games = cleanGames(d.games);
       setS(norm(d.state));
       setG(games);
       setBox('');
@@ -827,16 +899,16 @@ function Config({ S, setS, G, setG }) {
   return (
     <>
       <Rise i={0} className="panel">
-        <h2>{t.ratio}</h2>
+        <h2>{t.buySection}</h2>
         <div className="row">
-          <SettingNumber id="set-points" label={t.ptsPer} value={S.settings.handPoints} onCommit={setSetting('handPoints')} />
-          <SettingNumber id="set-money" label={t.moneyPer} value={S.settings.handMoney} onCommit={setSetting('handMoney')} decimal />
+          <SettingNumber id="set-buyin" label={t.buyInPer} value={S.settings.buyIn} onCommit={setSetting('buyIn')} decimal />
         </div>
-        <div className="muted">{t.ratioHint}</div>
+        <div className="muted">{t.buyInHint}</div>
+        <h2>{t.bombSection}</h2>
         <div className="row">
-          <SettingNumber id="set-bb" label={t.bbPer} value={S.settings.bb} onCommit={setSetting('bb')} optional />
+          <SettingNumber id="set-bomb" label={t.bombEvery} value={S.settings.bombMin} onCommit={setSetting('bombMin')} decimal optional />
         </div>
-        <div className="muted">{t.buyHint}</div>
+        <div className="muted">{t.bombHint}</div>
         <h2>{t.currency}</h2>
         <div className="chips">
           {['¥', '$', '€', '£'].map(c => (
@@ -926,14 +998,19 @@ export default function App() {
 
   useEffect(() => saveLocal(S, G), [S, G]);
 
+  // Bomb pot timer: (re)start it when a game begins or the interval in Settings changes.
+  const bombMin = S.settings.bombMin;
+  const bombEvery = S.current ? S.current.bombEvery || 0 : null;
+  useEffect(() => {
+    if (bombEvery === null || bombEvery === bombMin) return;
+    setS(s => (s.current ? { ...s, current: { ...s.current, bombEvery: bombMin, bombSeen: false, bombAt: bombMin ? Date.now() + bombMin * 60000 : null } } : s));
+  }, [bombEvery, bombMin]);
+
   const onSave = (cur, c) => {
     const g = {
       id: cur.id,
       startedAt: cur.startedAt,
       endedAt: Date.now(),
-      handPoints: cur.handPoints,
-      handMoney: cur.handMoney,
-      bb: cur.bb || 0,
       diff: c.diff,
       players: cur.players.map(p => ({ name: p.name, buys: p.buys, final: p.final }))
     };
@@ -945,7 +1022,7 @@ export default function App() {
 
   let screen;
   let screenKey = tab;
-  if (tab === 'history') screen = <History G={G} setG={setG} open={open} setOpen={setOpen} sym={S.settings.currency} />;
+  if (tab === 'history') screen = <History G={G} setG={setG} open={open} setOpen={setOpen} />;
   else if (tab === 'config') screen = <Config S={S} setS={setS} G={G} setG={setG} />;
   else if (!S.current) {
     screenKey = 'setup';
@@ -961,6 +1038,7 @@ export default function App() {
   return (
     <MotionConfig reducedMotion="user">
       <Starfield />
+      <BombAlert S={S} setS={setS} />
       <ClickSpark sparkColor={pal.gold} sparkCount={10} sparkSize={13} sparkRadius={34} sparkWidth={3} glow={0.5} style={{ minHeight: '100%' }}>
         <div className="wrap">
           <header>

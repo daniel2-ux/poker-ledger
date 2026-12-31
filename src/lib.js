@@ -1,10 +1,11 @@
 // Pure logic: formatting, the settlement maths, and local storage.
+// Everything is counted in money: a buy-in is an amount, and so is a final stack.
 
-import { L } from './i18n.js';
+import { L, getCurrency } from './i18n.js';
 
 export const LS_KEY = 'poker-ledger-v1';
 
-export const DEFAULT_STATE = { settings: { handPoints: 1000, handMoney: 200, currency: '¥', bb: 0 }, roster: [], current: null };
+export const DEFAULT_STATE = { settings: { buyIn: 200, currency: '¥', bombMin: 0 }, roster: [], current: null };
 
 export const clone = o => JSON.parse(JSON.stringify(o));
 export const round2 = n => Math.round(n * 100) / 100;
@@ -17,112 +18,88 @@ export function fmtDate(t) {
 }
 export const trimNum = n => round2(n).toLocaleString('en-US', { maximumFractionDigits: 2 });
 export const signed = n => (n > 0 ? '+' : n < 0 ? '−' : '') + trimNum(Math.abs(n));
+export const money = n => getCurrency() + trimNum(n);
+export const smoney = n => (n > 0 ? '+' : n < 0 ? '−' : '') + getCurrency() + trimNum(Math.abs(n));
 export const cls = n => (n > 0 ? 'win' : n < 0 ? 'loss' : '');
+
+// A typed amount, or NaN when the field is empty or not a number.
+export function parseAmt(draft) {
+  const v = String(draft).trim();
+  if (v === '') return NaN;
+  const n = Number(v);
+  return isFinite(n) ? round2(n) : NaN;
+}
+
+export const buyTotal = p => round2(p.buys.reduce((a, b) => a + (+b || 0), 0));
+
+// Older games counted chips, with a chips-to-money rate per game and (before that) a whole
+// number of hands per player. Convert them once so there is a single kind of game.
+export function toMoney(g) {
+  const hp = +g.handPoints;
+  const rate = hp > 0 ? +g.handMoney / hp : 1;
+  const { handPoints, handMoney, bb, ...rest } = g;
+  rest.players = g.players.map(p => {
+    const { hands, ...q } = p;
+    const buys = Array.isArray(p.buys) ? p.buys : Array(Math.max(0, Math.round(+hands || 0))).fill(hp || 0);
+    const filled = typeof p.final === 'number' && isFinite(p.final);
+    return { ...q, buys: buys.map(b => round2((+b || 0) * rate)), final: filled ? round2(p.final * rate) : null };
+  });
+  if (hp > 0 && 'diff' in rest) rest.diff = calc(rest).diff;
+  return rest;
+}
 
 export function norm(d) {
   d = d || {};
   const st = d.settings || {};
   return {
     settings: {
-      handPoints: +st.handPoints > 0 ? +st.handPoints : 1000,
-      handMoney: +st.handMoney > 0 ? +st.handMoney : 200,
+      // the usual buy-in: what a new player starts with and what the quick rebuy button adds
+      buyIn: +st.buyIn > 0 ? +st.buyIn : +st.handMoney > 0 ? +st.handMoney : 200,
       currency: typeof st.currency === 'string' && st.currency.trim() ? st.currency.trim().slice(0, 4) : '¥',
-      bb: +st.bb > 0 ? +st.bb : 0 // chips per big blind; 0 = amounts are entered in chips
+      bombMin: +st.bombMin > 0 ? +st.bombMin : 0 // minutes between bomb pots; 0 = no reminder
     },
     roster: Array.isArray(d.roster) ? d.roster.map(String) : [],
-    current: d.current && Array.isArray(d.current.players) ? upgradeGame(clone(d.current)) : null
+    current: d.current && Array.isArray(d.current.players) ? toMoney(clone(d.current)) : null
   };
 }
-
-// A player's buy-ins are a list of chip amounts, one per purchase. Games saved before
-// that only have a whole number of hands.
-export const buyPts = (p, hp) =>
-  Array.isArray(p.buys) ? p.buys.reduce((a, b) => a + (+b || 0), 0) : (+p.hands || 0) * hp;
-
-function upgradeGame(g) {
-  g.players = g.players.map(p => {
-    if (Array.isArray(p.buys)) return p;
-    const { hands, ...rest } = p;
-    return { ...rest, buys: Array(Math.max(0, Math.round(+hands || 0))).fill(g.handPoints) };
-  });
-  return g;
-}
-
-// Amounts are typed and shown in big blinds when the game has a big blind size, else in chips.
-export const unitOf = g => (g && g.bb > 0 ? g.bb : 1);
-export function parseAmt(draft, u) {
-  const v = String(draft).trim();
-  if (v === '') return NaN;
-  const n = Number(v);
-  return isFinite(n) ? Math.round(n * u) : NaN;
-}
-export const amtText = (pts, u) => trimNum(pts / u);
-// "150 BB" with a big blind size, "1.5 手" without.
-export const buyText = (g, pts) =>
-  g.bb > 0 ? `${trimNum(pts / g.bb)} BB` : L().handsN(round2(pts / g.handPoints));
 
 export const validGame = g => g && typeof g.id === 'string' && Array.isArray(g.players);
 export const sortGames = games => games.slice().sort((a, b) => (b.endedAt || 0) - (a.endedAt || 0));
+export const cleanGames = games => sortGames(games.filter(validGame).map(toMoney));
 
-// 净利润(积分) = 最终积分 − 买入积分
-// Banker 应转(元) = 最终积分 ÷ 一手积分 × 一手金额（买入的钱 Banker 已经收过了）
+// net = final − bought in. The banker collected every buy-in, so pays each player their final amount.
 export function calc(game) {
-  const hp = game.handPoints;
-  const hm = game.handMoney;
-  const rate = hm / hp;
   const rows = game.players.map(p => {
     const filled = typeof p.final === 'number' && isFinite(p.final);
-    const pts = buyPts(p, hp);
-    return {
-      name: p.name,
-      hands: round2(pts / hp),
-      final: filled ? p.final : null,
-      filled,
-      buyPts: pts,
-      buyMoney: pts * rate,
-      netPts: filled ? p.final - pts : null,
-      netMoney: filled ? (p.final - pts) * rate : null,
-      pay: filled ? p.final * rate : null
-    };
+    const buy = buyTotal(p);
+    return { name: p.name, buy, final: filled ? p.final : null, filled, net: filled ? round2(p.final - buy) : null };
   });
-  let totalBuyPts = 0;
+  let totalBuy = 0;
   let totalFinal = 0;
+  let count = 0;
   let allFilled = rows.length > 0;
-  rows.forEach(r => {
-    totalBuyPts += r.buyPts;
+  rows.forEach((r, i) => {
+    totalBuy += r.buy;
+    count += game.players[i].buys.length;
     if (r.filled) totalFinal += r.final;
     else allFilled = false;
   });
-  return {
-    rows,
-    totalHands: round2(totalBuyPts / hp),
-    totalBuyPts,
-    bank: totalBuyPts * rate,
-    totalFinal,
-    allFilled,
-    diff: totalFinal - totalBuyPts,
-    totalPay: totalFinal * rate
-  };
+  totalBuy = round2(totalBuy);
+  totalFinal = round2(totalFinal);
+  return { rows, count, totalBuy, totalFinal, allFilled, diff: round2(totalFinal - totalBuy) };
 }
 
-export const byNet = rows => rows.slice().sort((a, b) => (b.netPts || 0) - (a.netPts || 0));
+export const byNet = rows => rows.slice().sort((a, b) => (b.net || 0) - (a.net || 0));
 
 export function summaryText(game) {
   const c = calc(game);
   const t = L();
-  const lines = [
-    t.sumTitle + fmtDate(game.endedAt || game.startedAt),
-    t.sumRate(trimNum(game.handPoints), trimNum(game.handMoney)),
-    ''
-  ];
+  const lines = [t.sumTitle + fmtDate(game.endedAt || game.startedAt), ''];
   byNet(c.rows).forEach(r => {
-    lines.push(
-      t.sumRow(r.name, buyText(game, r.buyPts), r.filled ? trimNum(r.final) : '?') +
-        (r.filled ? t.sumRowNet(signed(r.netPts), signed(r.netMoney), trimNum(r.pay)) : '')
-    );
+    lines.push(r.filled ? t.sumRow(r.name, money(r.buy), money(r.final), smoney(r.net)) : t.sumRowOpen(r.name, money(r.buy)));
   });
-  lines.push('', t.sumTotal(buyText(game, c.totalBuyPts), trimNum(c.bank), trimNum(c.totalPay)));
-  if (c.allFilled && c.diff !== 0) lines.push(t.sumDiff(c.diff, trimNum(Math.abs(c.diff))));
+  lines.push('', t.sumTotal(money(c.totalBuy), money(c.totalFinal)));
+  if (c.allFilled && c.diff !== 0) lines.push(t.sumDiff(c.diff, money(Math.abs(c.diff))));
   return lines.join('\n');
 }
 
@@ -131,7 +108,7 @@ export function loadLocal() {
     const raw = localStorage.getItem(LS_KEY);
     if (raw) {
       const d = JSON.parse(raw);
-      return { state: norm(d.state), games: Array.isArray(d.games) ? sortGames(d.games.filter(validGame)) : [] };
+      return { state: norm(d.state), games: Array.isArray(d.games) ? cleanGames(d.games) : [] };
     }
   } catch (e) {
     /* storage unavailable or corrupt: start empty */
