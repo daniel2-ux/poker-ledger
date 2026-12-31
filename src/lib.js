@@ -80,17 +80,15 @@ export function calc(game) {
   });
   let totalBuy = 0;
   let totalFinal = 0;
-  let count = 0;
   let allFilled = rows.length > 0;
-  rows.forEach((r, i) => {
+  rows.forEach(r => {
     totalBuy += r.buy;
-    count += game.players[i].buys.length;
     if (r.filled) totalFinal += r.final;
     else allFilled = false;
   });
   totalBuy = round2(totalBuy);
   totalFinal = round2(totalFinal);
-  return { rows, count, totalBuy, totalFinal, allFilled, diff: round2(totalFinal - totalBuy) };
+  return { rows, totalBuy, totalFinal, allFilled, diff: round2(totalFinal - totalBuy) };
 }
 
 export const byNet = rows => rows.slice().sort((a, b) => (b.net || 0) - (a.net || 0));

@@ -137,15 +137,14 @@ function Play({ S, setS, pal, dark }) {
   const upPlayers = fn => setS(s => ({ ...s, current: { ...s.current, players: fn(s.current.players) } }));
   const addBuy = (name, v) =>
     upPlayers(ps => ps.map(p => (p.name === name ? { ...p, buys: [...p.buys, v] } : p)));
-  const undoBuy = name =>
-    upPlayers(ps => ps.map(p => (p.name === name ? { ...p, buys: p.buys.slice(0, -1) } : p)));
-  // A top-up of any size: { name, draft }
-  const [buy, setBuy] = useState(null);
+  // Chips bought (`add`) or handed back to the banker (`back`, stored as a negative buy-in).
+  const [buy, setBuy] = useState(null); // { name, kind, draft }
   const buyValue = buy ? parseAmt(buy.draft) : NaN;
-  const buyOk = buyValue > 0;
-  const topUp = () => {
+  const buyMax = buy && buy.kind === 'back' ? c.rows.find(r => r.name === buy.name).buy : Infinity;
+  const buyOk = buyValue > 0 && buyValue <= buyMax;
+  const saveBuy = () => {
     if (!buyOk) return;
-    addBuy(buy.name, buyValue);
+    addBuy(buy.name, buy.kind === 'back' ? -buyValue : buyValue);
     setBuy(null);
   };
   const [joinAmt, setJoinAmt] = useState(null); // untouched means the usual amount
@@ -176,7 +175,7 @@ function Play({ S, setS, pal, dark }) {
     <>
       <section className="totals">
         <Rise i={0} className="total"><b><Num value={c.totalBuy} prefix={sym} /></b><span>{t.bankIn}</span></Rise>
-        <Rise i={1} className="total"><b><Num value={c.count} /></b><span>{t.totBuys}</span></Rise>
+        <Rise i={1} className="total"><b><Num value={cur.players.filter(p => !p.left).length} /></b><span>{t.seated}</span></Rise>
         {cur.bombAt ? (
           <Rise i={2} className="total"><b>{clock(Math.min(cur.bombAt - now, cur.bombEvery * 60000))}</b><span>{t.bombTile}</span></Rise>
         ) : null}
@@ -214,10 +213,10 @@ function Play({ S, setS, pal, dark }) {
                   <div className="muted num">
                     {t.leftLine[0]}{money(p.final)}{t.leftLine[1]}<span className={cls(p.final - bought)}>{smoney(p.final - bought)}</span>
                   </div>
-                ) : bought === 0 ? (
+                ) : p.buys.length === 0 ? (
                   <div className="muted">{t.dealerPlay}</div>
                 ) : p.buys.length > 1 ? (
-                  <div className="muted num">{p.buys.map(trimNum).join(' + ')}</div>
+                  <div className="muted num">{p.buys.map((b, j) => (j ? (b < 0 ? ' − ' : ' + ') : '') + trimNum(Math.abs(b))).join('')}</div>
                 ) : null}
               </div>
               <div className="hands">
@@ -248,19 +247,20 @@ function Play({ S, setS, pal, dark }) {
                   <button type="button" className="btn ghost minus" onClick={() => setCash(null)}>{t.cancel}</button>
                 </form>
               ) : buy && buy.name === p.name ? (
-                <form className="btns cash" onSubmit={e => { e.preventDefault(); topUp(); }}>
+                <form className="btns cash" onSubmit={e => { e.preventDefault(); saveBuy(); }}>
                   <input
                     type="number"
                     inputMode="decimal"
                     min="0"
                     step="any"
                     autoFocus
-                    placeholder={t.topUpPh}
-                    aria-label={t.topUpAria(p.name)}
+                    placeholder={buy.kind === 'back' ? t.backPh(trimNum(buyMax)) : t.topUpPh}
+                    aria-label={buy.kind === 'back' ? t.backAria(p.name) : t.topUpAria(p.name)}
                     value={buy.draft}
-                    onChange={e => setBuy({ name: p.name, draft: e.target.value })}
+                    onFocus={e => e.target.select()}
+                    onChange={e => setBuy({ ...buy, draft: e.target.value })}
                   />
-                  <button type="submit" className="btn primary minus" disabled={!buyOk}>{t.ok}</button>
+                  <button type="submit" className="btn primary minus" disabled={!buyOk}>{buy.kind === 'back' ? t.giveBack : t.topUp}</button>
                   <button type="button" className="btn ghost minus" onClick={() => setBuy(null)}>{t.cancel}</button>
                 </form>
               ) : p.left ? (
@@ -273,7 +273,7 @@ function Play({ S, setS, pal, dark }) {
                 <button type="button" className="btn ghost minus" aria-label={t.leaveAria(p.name)} onClick={() => { setBuy(null); setCash({ name: p.name, draft: '' }); }}>
                   {t.leave}
                 </button>
-                {p.buys.length === 0 ? (
+                {bought <= 0 ? (
                   <Confirm
                     key="remove"
                     label={t.remove}
@@ -283,21 +283,13 @@ function Play({ S, setS, pal, dark }) {
                     onConfirm={() => upPlayers(ps => ps.filter(x => x.name !== p.name))}
                   />
                 ) : (
-                  <Confirm
-                    key="undo"
-                    label={t.undo}
-                    armedLabel={t.undoConfirm(money(p.buys[p.buys.length - 1]))}
-                    className="btn ghost minus"
-                    aria-label={t.undoAria(p.name)}
-                    onConfirm={() => undoBuy(p.name)}
-                  />
+                  <button type="button" className="btn ghost minus" aria-label={t.backAria(p.name)} onClick={() => { setCash(null); setBuy({ name: p.name, kind: 'back', draft: '' }); }}>
+                    {t.giveBack}
+                  </button>
                 )}
-                <button type="button" className="btn ghost minus" aria-label={t.topUpAria(p.name)} onClick={() => { setCash(null); setBuy({ name: p.name, draft: '' }); }}>
+                <button type="button" className="btn primary minus" aria-label={t.topUpAria(p.name)} onClick={() => { setCash(null); setBuy({ name: p.name, kind: 'add', draft: String(one) }); }}>
                   {t.topUp}
                 </button>
-                <motion.button type="button" whileTap={{ scale: 0.9 }} className="btn primary" aria-label={t.plusAria(p.name, money(one))} onClick={() => addBuy(p.name, one)}>
-                  +{trimNum(one)}
-                </motion.button>
               </div>
               )}
             </motion.div>
