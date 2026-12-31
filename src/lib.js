@@ -76,7 +76,8 @@ export function calc(game) {
   const rows = game.players.map(p => {
     const filled = typeof p.final === 'number' && isFinite(p.final);
     const buy = buyTotal(p);
-    return { name: p.name, place: p.place, buy, final: filled ? p.final : null, filled, net: filled ? round2(p.final - buy) : null };
+    const back = round2(p.buys.reduce((a, b) => a + (b < 0 ? -b : 0), 0)); // chips returned during play
+    return { name: p.name, place: p.place, buy, back, final: filled ? p.final : null, filled, net: filled ? round2(p.final - buy) : null };
   });
   let totalBuy = 0;
   let totalFinal = 0;
@@ -97,13 +98,17 @@ export const byNet = rows => rows.slice().sort((a, b) => (b.net || 0) - (a.net |
 export const ordered = (g, rows) =>
   g.kind === 'tour' ? rows.slice().sort((a, b) => (a.place || 1) - (b.place || 1) || b.net - a.net) : byNet(rows);
 
+// The buy-in of a row; when chips were returned, the sum behind it: ¥750 − returned ¥300 = ¥450.
+export const buyText = r =>
+  r.back > 0 ? L().buyBack(money(round2(r.buy + r.back)), money(r.back), money(r.buy)) : money(r.buy);
+
 export function summaryText(game) {
   const c = calc(game);
   const t = L();
   const lines = [(game.kind === 'tour' ? t.sumTourTitle : t.sumTitle) + fmtDate(game.endedAt || game.startedAt), ''];
   ordered(game, c.rows).forEach(r => {
     const name = r.place ? t.placeName(r.place, r.name) : r.name;
-    lines.push(r.filled ? t.sumRow(name, money(r.buy), money(r.final), smoney(r.net)) : t.sumRowOpen(r.name, money(r.buy)));
+    lines.push(r.filled ? t.sumRow(name, buyText(r), money(r.final), smoney(r.net)) : t.sumRowOpen(r.name, buyText(r)));
   });
   lines.push('', t.sumTotal(money(c.totalBuy), money(c.totalFinal)));
   if (c.allFilled && c.diff !== 0) lines.push(t.sumDiff(c.diff, money(Math.abs(c.diff))));

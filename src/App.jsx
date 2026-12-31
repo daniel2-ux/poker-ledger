@@ -8,7 +8,7 @@ import Starfield from './Starfield.jsx';
 import { TourAlert, TourFinish, TourPlay, TourSetup } from './Tour.jsx';
 import { Confirm, CopyBox, Cta, NameForm, Notice, Num, Rise, beep, clock, useCopy, useNow, useWakeLock } from './ui.jsx';
 import {
-  buyTotal, byNet, calc, cleanGames, cls, fmtDate, loadLocal, money, newId, norm, parseAmt, saveLocal, smoney, sortGames,
+  buyText, buyTotal, byNet, calc, cleanGames, cls, fmtDate, loadLocal, money, newId, norm, parseAmt, saveLocal, smoney, sortGames,
   ordered, summaryText, trimNum
 } from './lib.js';
 import { L, getLang, setLang, setCurrency } from './i18n.js';
@@ -376,7 +376,7 @@ function Settle({ S, setS, onSave, pal, dark }) {
           <Rise key={r.name} i={i} className="srow">
             <div>
               <div className="name">{r.name}</div>
-              <div className="muted num">{r.buy === 0 ? t.dealerSettle : t.buyLine(money(r.buy))}{cur.players[i].left ? t.leftTag : ''}</div>
+              <div className="muted num">{r.buy === 0 && !r.back ? t.dealerSettle : t.buyLine(buyText(r))}{cur.players[i].left ? t.leftTag : ''}</div>
             </div>
             <div>
               <input
@@ -431,7 +431,7 @@ function GameTable({ g }) {
             {ordered(g, c.rows).map(r => (
               <tr key={r.name}>
                 <td>{r.place ? t.placeName(r.place, r.name) : r.name}</td>
-                <td className="num">{money(r.buy)}</td>
+                <td className="num">{buyText(r)}</td>
                 <td className="num">{money(r.final ?? 0)}</td>
                 <td className={'num ' + cls(r.net)}>{smoney(r.net ?? 0)}</td>
               </tr>
