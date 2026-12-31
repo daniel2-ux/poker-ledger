@@ -88,10 +88,13 @@ textarea { min-height: 120px; font-size: 13px; font-family: ui-monospace, Menlo,
 .player .btns.cash { align-items: center; }
 .player .btns.cash input { width: 150px; min-height: 60px; font-family: var(--num); font-size: 20px; font-weight: 600; text-align: right; }
 .player .btns.cash .btn { min-width: 0; }
-.buyins { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px 14px; }
+.buyins { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; }
+/* one box per player, so a name always reads with its own amount */
+.buyins .buyin { background: var(--sunk); border-radius: 14px; padding: 8px 8px 8px 14px; }
 .buyin { display: flex; align-items: center; gap: 10px; }
-.buyin span { flex: 1; min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
+.buyin span { flex: 0 1 auto; min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
 .buyin input { width: 130px; flex: none; font-family: var(--num); font-size: 20px; font-weight: 600; text-align: right; }
+.buyins .buyin input { text-align: left; flex: 1 1 90px; width: auto; min-width: 90px; }
 table.edit td input { width: 120px; min-height: 44px; padding: 8px 10px; font-family: var(--num); font-weight: 600; text-align: right; }
 
 .settle { display: flex; flex-direction: column; gap: 10px; }
