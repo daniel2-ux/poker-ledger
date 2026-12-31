@@ -1,15 +1,15 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import GooeyNav from './reactbits/GooeyNav.jsx';
 import ClickSpark from './reactbits/ClickSpark.jsx';
-import CountUp from './reactbits/CountUp.jsx';
 import ShinyText from './reactbits/ShinyText.jsx';
-import StarBorder from './reactbits/StarBorder.jsx';
 import ElectricBorder from './reactbits/ElectricBorder.jsx';
 import Starfield from './Starfield.jsx';
+import { TourAlert, TourFinish, TourPlay, TourSetup } from './Tour.jsx';
+import { Confirm, CopyBox, Cta, NameForm, Notice, Num, Rise, beep, clock, useCopy, useNow, useWakeLock } from './ui.jsx';
 import {
-  buyTotal, byNet, calc, cleanGames, cls, fmtDate, loadLocal, money, newId, norm, parseAmt, round2, saveLocal, smoney, sortGames,
-  summaryText, trimNum
+  buyTotal, byNet, calc, cleanGames, cls, fmtDate, loadLocal, money, newId, norm, parseAmt, saveLocal, smoney, sortGames,
+  ordered, summaryText, trimNum
 } from './lib.js';
 import { L, getLang, setLang, setCurrency } from './i18n.js';
 
@@ -34,145 +34,12 @@ function useTab() {
   return tab;
 }
 
-function useCopy() {
-  const [toast, setToast] = useState('');
-  const [text, setText] = useState('');
-  const copy = useCallback(async value => {
-    setText(value);
-    try {
-      await navigator.clipboard.writeText(value);
-      setToast(L().copied);
-    } catch (e) {
-      setToast(L().copyFail);
-    }
-  }, []);
-  return { toast, text, copy };
-}
-
-/* ---------- small pieces ---------- */
-
-// A number that counts from its previous value to the new one.
-function Num({ value, prefix = '' }) {
-  const v = round2(value);
-  const prev = useRef(v);
-  const from = prev.current;
-  useEffect(() => {
-    prev.current = v;
-  }, [v]);
-  return <CountUp key={v} from={from} to={v} duration={0.5} separator="," prefix={prefix} trigger="load" />;
-}
-
-function Rise({ i = 0, className, children, ...rest }) {
-  return (
-    <motion.div
-      className={className}
-      initial={{ opacity: 0, y: 14, scale: 0.98 }}
-      animate={{ opacity: 1, y: 0, scale: 1 }}
-      transition={{ delay: Math.min(i, 12) * 0.045, duration: 0.4, ease: [0.2, 0.8, 0.2, 1] }}
-      {...rest}
-    >
-      {children}
-    </motion.div>
-  );
-}
-
-// Two taps to confirm: the viewer never sees a browser confirm() dialog on a home-screen app.
-function Confirm({ label, armedLabel = L().confirmAgain, onConfirm, className = 'btn danger', ...rest }) {
-  const [armed, setArmed] = useState(false);
-  useEffect(() => {
-    if (!armed) return undefined;
-    const t = setTimeout(() => setArmed(false), 3500);
-    return () => clearTimeout(t);
-  }, [armed]);
-  return (
-    <button
-      type="button"
-      className={armed ? 'btn armed' : className}
-      onClick={() => {
-        if (armed) {
-          setArmed(false);
-          onConfirm();
-        } else setArmed(true);
-      }}
-      {...rest}
-    >
-      {armed ? armedLabel : label}
-    </button>
-  );
-}
-
-function Cta({ pal, dark, children, ...rest }) {
-  return (
-    <StarBorder
-      as="button"
-      type="button"
-      className="cta"
-      theme={dark ? 'dark' : 'light'}
-      color={pal.gold}
-      backgroundColor={pal.accent}
-      textColor={pal.accentFg}
-      borderColor="transparent"
-      thickness={2}
-      radius={14}
-      {...rest}
-    >
-      {children}
-    </StarBorder>
-  );
-}
-
-// The current time, refreshed every second while `on`.
-function useNow(on) {
-  const [now, setNow] = useState(Date.now);
-  useEffect(() => {
-    if (!on) return undefined;
-    setNow(Date.now());
-    const id = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(id);
-  }, [on]);
-  return now;
-}
-
-function NameForm({ placeholder = L().newPlayer, button, onAdd }) {
-  const [name, setName] = useState('');
-  return (
-    <form
-      className="row"
-      onSubmit={e => {
-        e.preventDefault();
-        const n = name.trim();
-        if (!n) return;
-        if (onAdd(n) !== false) setName('');
-      }}
-    >
-      <input
-        className="grow"
-        type="text"
-        maxLength={12}
-        placeholder={placeholder}
-        autoComplete="off"
-        value={name}
-        onChange={e => setName(e.target.value)}
-      />
-      <button type="submit" className="btn">{button}</button>
-    </form>
-  );
-}
-
-function CopyBox({ toast, text }) {
-  return (
-    <>
-      <div className="toast" role="status">{toast}</div>
-      {text ? <textarea readOnly aria-label={L().summaryAria} value={text} onFocus={e => e.target.select()} /> : null}
-    </>
-  );
-}
-
 /* ---------- screens ---------- */
 
 function Setup({ S, setS, pal, dark }) {
   const t = L();
   const one = S.settings.buyIn;
+  const [mode, setMode] = useState('cash');
   const [sel, setSel] = useState({});
   const [amt, setAmt] = useState({}); // name -> typed opening buy-in; untouched means the usual amount
   const picked = S.roster.filter(n => sel[n]);
@@ -193,7 +60,14 @@ function Setup({ S, setS, pal, dark }) {
   return (
     <Rise className="panel">
       <h2>{t.newGame}</h2>
-      <div className="muted">{t.setupHint}</div>
+      <div className="chips">
+        {['cash', 'tour'].map(m => (
+          <button key={m} type="button" className={'chip' + (mode === m ? ' on' : '')} aria-pressed={mode === m} onClick={() => setMode(m)}>
+            {m === 'cash' ? t.modeCash : t.modeTour}
+          </button>
+        ))}
+      </div>
+      {mode === 'cash' ? <div className="muted">{t.setupHint}</div> : null}
       {S.roster.length ? (
         <>
           <div className="muted">{t.pickHint}</div>
@@ -222,7 +96,8 @@ function Setup({ S, setS, pal, dark }) {
           setSel(x => ({ ...x, [n]: true }));
         }}
       />
-      {picked.length ? (
+      {mode === 'tour' ? <TourSetup S={S} setS={setS} picked={picked} pal={pal} dark={dark} /> : null}
+      {mode === 'cash' && picked.length ? (
         <>
           <div className="muted">{t.openBuy}</div>
           <div className="buyins">
@@ -243,17 +118,14 @@ function Setup({ S, setS, pal, dark }) {
           </div>
         </>
       ) : null}
-      <Cta pal={pal} dark={dark} disabled={!ready} onClick={start}>
-        {picked.length < 2 ? t.min2 : t.start(picked.length)}
-      </Cta>
+      {mode === 'cash' ? (
+        <Cta pal={pal} dark={dark} disabled={!ready} onClick={start}>
+          {picked.length < 2 ? t.min2 : t.start(picked.length)}
+        </Cta>
+      ) : null}
     </Rise>
   );
 }
-
-const clock = ms => {
-  const s = Math.max(0, Math.ceil(ms / 1000));
-  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
-};
 
 function Play({ S, setS, pal, dark }) {
   const t = L();
@@ -561,12 +433,12 @@ function GameTable({ g }) {
       <div className="tscroll">
         <table>
           <thead>
-            <tr><th>{t.thPlayer}</th><th>{t.thBuy}</th><th>{t.finalAmt}</th><th>{t.net}</th></tr>
+            <tr><th>{t.thPlayer}</th><th>{t.thBuy}</th><th>{g.kind === 'tour' ? t.prize : t.finalAmt}</th><th>{t.net}</th></tr>
           </thead>
           <tbody>
-            {byNet(c.rows).map(r => (
+            {ordered(g, c.rows).map(r => (
               <tr key={r.name}>
-                <td>{r.name}</td>
+                <td>{r.place ? t.placeName(r.place, r.name) : r.name}</td>
                 <td className="num">{money(r.buy)}</td>
                 <td className="num">{money(r.final ?? 0)}</td>
                 <td className={'num ' + cls(r.net)}>{smoney(r.net ?? 0)}</td>
@@ -595,18 +467,19 @@ function GameEditor({ g, onSave, onCancel }) {
       name: r.name,
       buy,
       buys: buy === buyTotal(g.players[i]) ? g.players[i].buys : buy > 0 ? [buy] : [],
-      final: parseAmt(r.final)
+      final: parseAmt(r.final),
+      place: g.players[i].place
     };
   });
   const ok = parsed.every(p => p.buy >= 0 && p.final >= 0);
-  const players = parsed.map(({ name, buys, final }) => ({ name, buys, final }));
+  const players = parsed.map(({ buy, ...p }) => p);
   const c = ok ? calc({ ...g, players }) : null;
   return (
     <>
       <div className="tscroll">
         <table className="edit">
           <thead>
-            <tr><th>{t.thPlayer}</th><th>{t.thBuy}</th><th>{t.finalAmt}</th><th>{t.net}</th></tr>
+            <tr><th>{t.thPlayer}</th><th>{t.thBuy}</th><th>{g.kind === 'tour' ? t.prize : t.finalAmt}</th><th>{t.net}</th></tr>
           </thead>
           <tbody>
             {rows.map((r, i) => {
@@ -644,26 +517,6 @@ function GameEditor({ g, onSave, onCancel }) {
 
 // The bomb pot notice: shown over every screen once the timer runs out. Dismissing it leaves a
 // bar on the game screen, so top-ups still work while the hand is played.
-function beep() {
-  try {
-    if (navigator.vibrate) navigator.vibrate([200, 100, 200]);
-    const A = window.AudioContext || window.webkitAudioContext;
-    const ctx = new A();
-    [0, 0.25, 0.5].forEach(at => {
-      const o = ctx.createOscillator();
-      const g = ctx.createGain();
-      o.frequency.value = 880;
-      g.gain.value = 0.15;
-      o.connect(g).connect(ctx.destination);
-      o.start(ctx.currentTime + at);
-      o.stop(ctx.currentTime + at + 0.15);
-    });
-    setTimeout(() => ctx.close(), 1200);
-  } catch (e) {
-    /* no sound available */
-  }
-}
-
 function BombAlert({ S, setS }) {
   const t = L();
   const cur = S.current;
@@ -673,51 +526,10 @@ function BombAlert({ S, setS }) {
   useEffect(() => {
     if (due && !cur.bombSeen) beep();
   }, [due]);
+  useWakeLock(on);
   const seen = () => setS(s => (s.current ? { ...s, current: { ...s.current, bombSeen: true } } : s));
-  // Keep the screen on while the timer runs, otherwise a sleeping tablet would miss the notice.
-  useEffect(() => {
-    if (!on || !navigator.wakeLock) return undefined;
-    let lock = null;
-    let ended = false;
-    const take = async () => {
-      if (document.visibilityState !== 'visible') return;
-      try {
-        const l = await navigator.wakeLock.request('screen');
-        if (ended) l.release();
-        else lock = l;
-      } catch (e) {
-        /* refused, e.g. low battery */
-      }
-    };
-    take();
-    document.addEventListener('visibilitychange', take);
-    return () => {
-      ended = true;
-      document.removeEventListener('visibilitychange', take);
-      if (lock) lock.release();
-    };
-  }, [on]);
   return (
-    <AnimatePresence>
-      {due && !cur.bombSeen ? (
-        <motion.div className="veil" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
-          <motion.div
-            className="bomb"
-            role="alertdialog"
-            aria-modal="true"
-            aria-labelledby="bomb-title"
-            aria-describedby="bomb-body"
-            initial={{ scale: 0.8 }}
-            animate={{ scale: 1 }}
-            transition={{ type: 'spring', stiffness: 380, damping: 14 }}
-          >
-            <h2 id="bomb-title">{t.bombTitle}</h2>
-            <p id="bomb-body">{t.bombBody}</p>
-            <button type="button" className="btn primary" autoFocus onClick={seen}>{t.bombOk}</button>
-          </motion.div>
-        </motion.div>
-      ) : null}
-    </AnimatePresence>
+    <Notice show={!!(due && !cur.bombSeen)} title={t.bombTitle} body={t.bombBody} ok={t.bombOk} onOk={seen} />
   );
 }
 
@@ -778,7 +590,7 @@ function History({ G, setG, open, setOpen }) {
               transition={{ delay: Math.min(i + 1, 10) * 0.045, duration: 0.35 }}
             >
               <button type="button" className="head" aria-expanded={isOpen} onClick={() => setOpen(isOpen ? null : g.id)}>
-                <span className="when num">{fmtDate(g.endedAt)}{t.gameHead(g.players.length, money(c.totalBuy))}</span>
+                <span className="when num">{fmtDate(g.endedAt)}{g.kind === 'tour' ? t.tourTag : ''}{t.gameHead(g.players.length, money(c.totalBuy))}</span>
                 <span className="nets">
                   {byNet(c.rows).map(r => (
                     <span key={r.name}>{r.name} <b className={'num ' + cls(r.net)}>{smoney(r.net ?? 0)}</b></span>
@@ -1006,25 +818,34 @@ export default function App() {
     setS(s => (s.current ? { ...s, current: { ...s.current, bombEvery: bombMin, bombSeen: false, bombAt: bombMin ? Date.now() + bombMin * 60000 : null } } : s));
   }, [bombEvery, bombMin]);
 
-  const onSave = (cur, c) => {
-    const g = {
+  const record = g => {
+    setG(gs => sortGames([g, ...gs.filter(x => x.id !== g.id)]));
+    setS(s => ({ ...s, current: null, tour: null }));
+    setOpen(g.id);
+    window.location.hash = '#history';
+  };
+  const onSave = (cur, c) =>
+    record({
       id: cur.id,
       startedAt: cur.startedAt,
       endedAt: Date.now(),
       diff: c.diff,
       players: cur.players.map(p => ({ name: p.name, buys: p.buys, final: p.final }))
-    };
-    setG(gs => sortGames([g, ...gs.filter(x => x.id !== g.id)]));
-    setS(s => ({ ...s, current: null }));
-    setOpen(g.id);
-    window.location.hash = '#history';
-  };
+    });
 
   let screen;
   let screenKey = tab;
   if (tab === 'history') screen = <History G={G} setG={setG} open={open} setOpen={setOpen} />;
   else if (tab === 'config') screen = <Config S={S} setS={setS} G={G} setG={setG} />;
-  else if (!S.current) {
+  else if (S.tour) {
+    screenKey = 'tour-' + S.tour.phase;
+    screen =
+      S.tour.phase === 'finish' ? (
+        <TourFinish S={S} setS={setS} onSave={record} pal={pal} dark={dark} />
+      ) : (
+        <TourPlay S={S} setS={setS} pal={pal} dark={dark} />
+      );
+  } else if (!S.current) {
     screenKey = 'setup';
     screen = <Setup S={S} setS={setS} pal={pal} dark={dark} />;
   } else if (S.current.phase === 'settle') {
@@ -1039,6 +860,7 @@ export default function App() {
     <MotionConfig reducedMotion="user">
       <Starfield />
       <BombAlert S={S} setS={setS} />
+      <TourAlert S={S} setS={setS} />
       <ClickSpark sparkColor={pal.gold} sparkCount={10} sparkSize={13} sparkRadius={34} sparkWidth={3} glow={0.5} style={{ minHeight: '100%' }}>
         <div className="wrap">
           <header>

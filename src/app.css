@@ -155,3 +155,16 @@ td.num { font-weight: 600; }
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
   border: 2px solid var(--gold); border-radius: var(--r); padding: 12px 14px; font-weight: 600; color: var(--gold);
 }
+
+/* Tournament */
+.clock { align-items: center; text-align: center; gap: 6px; }
+.clock .blinds { font-family: var(--num); font-size: clamp(56px, 15vw, 116px); font-weight: 700; line-height: 1.05; font-variant-numeric: tabular-nums; }
+.clock .time { font-family: var(--num); font-size: clamp(44px, 11vw, 80px); font-weight: 600; line-height: 1.1; color: var(--accent); font-variant-numeric: tabular-nums; }
+.clock .time.soon { color: var(--gold); }
+.clock .time.stopped { opacity: .5; }
+.clock .lead { font-size: 18px; font-weight: 600; }
+.clock .row { justify-content: center; margin-top: 10px; }
+.levels tr.now td { color: var(--gold); font-weight: 700; }
+.levels tr.past td { opacity: .45; }
+summary { cursor: pointer; font-weight: 600; font-size: 18px; min-height: 32px; }
+details > .tscroll { margin-top: 10px; }

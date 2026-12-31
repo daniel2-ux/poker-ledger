@@ -5,7 +5,7 @@ import { L, getCurrency } from './i18n.js';
 
 export const LS_KEY = 'poker-ledger-v1';
 
-export const DEFAULT_STATE = { settings: { buyIn: 200, currency: '¥', bombMin: 0 }, roster: [], current: null };
+export const DEFAULT_STATE = { settings: { buyIn: 200, currency: '¥', bombMin: 0, tourBuy: 200, tourMin: 15, tourAnte: false }, roster: [], current: null, tour: null };
 
 export const clone = o => JSON.parse(JSON.stringify(o));
 export const round2 = n => Math.round(n * 100) / 100;
@@ -56,10 +56,14 @@ export function norm(d) {
       // the usual buy-in: what a new player starts with and what the quick rebuy button adds
       buyIn: +st.buyIn > 0 ? +st.buyIn : +st.handMoney > 0 ? +st.handMoney : 200,
       currency: typeof st.currency === 'string' && st.currency.trim() ? st.currency.trim().slice(0, 4) : '¥',
-      bombMin: +st.bombMin > 0 ? +st.bombMin : 0 // minutes between bomb pots; 0 = no reminder
+      bombMin: +st.bombMin > 0 ? +st.bombMin : 0, // minutes between bomb pots; 0 = no reminder
+      tourBuy: +st.tourBuy >= 0 ? +st.tourBuy : 200, // tournament buy-in, also the price of a rebuy
+      tourMin: [10, 15, 20].includes(st.tourMin) ? st.tourMin : 15, // minutes per tournament level
+      tourAnte: !!st.tourAnte
     },
     roster: Array.isArray(d.roster) ? d.roster.map(String) : [],
-    current: d.current && Array.isArray(d.current.players) ? toMoney(clone(d.current)) : null
+    current: d.current && Array.isArray(d.current.players) ? toMoney(clone(d.current)) : null,
+    tour: d.tour && Array.isArray(d.tour.players) && d.tour.seg >= 0 ? clone(d.tour) : null
   };
 }
 
@@ -72,7 +76,7 @@ export function calc(game) {
   const rows = game.players.map(p => {
     const filled = typeof p.final === 'number' && isFinite(p.final);
     const buy = buyTotal(p);
-    return { name: p.name, buy, final: filled ? p.final : null, filled, net: filled ? round2(p.final - buy) : null };
+    return { name: p.name, place: p.place, buy, final: filled ? p.final : null, filled, net: filled ? round2(p.final - buy) : null };
   });
   let totalBuy = 0;
   let totalFinal = 0;
@@ -91,12 +95,17 @@ export function calc(game) {
 
 export const byNet = rows => rows.slice().sort((a, b) => (b.net || 0) - (a.net || 0));
 
+// Tournaments list by finishing place, cash games by result.
+export const ordered = (g, rows) =>
+  g.kind === 'tour' ? rows.slice().sort((a, b) => (a.place || 1) - (b.place || 1) || b.net - a.net) : byNet(rows);
+
 export function summaryText(game) {
   const c = calc(game);
   const t = L();
-  const lines = [t.sumTitle + fmtDate(game.endedAt || game.startedAt), ''];
-  byNet(c.rows).forEach(r => {
-    lines.push(r.filled ? t.sumRow(r.name, money(r.buy), money(r.final), smoney(r.net)) : t.sumRowOpen(r.name, money(r.buy)));
+  const lines = [(game.kind === 'tour' ? t.sumTourTitle : t.sumTitle) + fmtDate(game.endedAt || game.startedAt), ''];
+  ordered(game, c.rows).forEach(r => {
+    const name = r.place ? t.placeName(r.place, r.name) : r.name;
+    lines.push(r.filled ? t.sumRow(name, money(r.buy), money(r.final), smoney(r.net)) : t.sumRowOpen(r.name, money(r.buy)));
   });
   lines.push('', t.sumTotal(money(c.totalBuy), money(c.totalFinal)));
   if (c.allFilled && c.diff !== 0) lines.push(t.sumDiff(c.diff, money(Math.abs(c.diff))));
