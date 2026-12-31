@@ -124,8 +124,7 @@ const STR = {
     voidGame: '作废本局',
     waitBanner: (a, b) => `已填 ${a} / 总买入 ${b}，还有人没填`,
     okBanner: a => `对上了：最终金额合计 ${a}，等于总买入，Banker 按每人的最终金额转出`,
-    badBanner: (d, abs, tot, buy, long) =>
-      `对不上：${d > 0 ? '多了 ' : '少了 '}${abs}（合计 ${tot}，总买入 ${buy}）` + (long ? '。请重新数一下，或检查买入' : ''),
+    badBanner: (d, abs, tot, buy) => `${d > 0 ? '亏损' : '抽水'} ${abs}（最终金额合计 ${tot}，总买入 ${buy}）`,
     settleTitle: '结算：填每个人最后的金额',
     dealerSettle: '没有买入',
     buyLine: b => `买入 ${b}`,
@@ -140,7 +139,7 @@ const STR = {
     thPlayer: '玩家',
     thBuy: '买入',
     tableFoot: (b, p) => `Banker 收 ${b}，转出 ${p}`,
-    diffShort: (d, abs) => ` · ${d > 0 ? '多 ' : '少 '}${abs}`,
+    diffShort: (d, abs) => ` · ${d > 0 ? '亏损' : '抽水'} ${abs}`,
     editInvalid: '买入不能空着或是负数（只发牌的 Dealer 填 0），最终金额不能空着',
     editOk: a => `对上了：最终金额合计 ${a}，等于总买入`,
     saveEdit: '保存修改',
@@ -186,7 +185,7 @@ const STR = {
     sumRow: (name, buy, fin, net) => `${name}：买入 ${buy}，Banker 转 ${fin}，净 ${net}`,
     sumRowOpen: (name, buy) => `${name}：买入 ${buy}，最终金额未填`,
     sumTotal: (bank, pay) => `总买入 ${bank}，Banker 共转出 ${pay}`,
-    sumDiff: (d, abs) => `注意：${d > 0 ? '多了 ' : '少了 '}${abs}`
+    sumDiff: (d, abs) => `${d > 0 ? '亏损' : '抽水'} ${abs}`
   },
   en: {
     modeCash: 'Cash game',
@@ -298,8 +297,7 @@ const STR = {
     voidGame: 'Discard game',
     waitBanner: (a, b) => `Entered ${a} of ${b} bought in; some players are still missing`,
     okBanner: a => `Balanced: final amounts total ${a}, equal to the total buy-in. The banker pays each player their final amount`,
-    badBanner: (d, abs, tot, buy, long) =>
-      `Off by ${abs} ${over(d)} (total ${tot}, bought in ${buy})` + (long ? '. Recount, or check the buy-ins' : ''),
+    badBanner: (d, abs, tot, buy) => `${d > 0 ? 'House loss' : 'Rake'} ${abs} (final amounts ${tot}, bought in ${buy})`,
     settleTitle: "Settle: enter everyone's final amount",
     dealerSettle: 'No buy-in',
     buyLine: b => `Bought in ${b}`,
@@ -314,7 +312,7 @@ const STR = {
     thPlayer: 'Player',
     thBuy: 'Bought in',
     tableFoot: (b, p) => `Banker in ${b}, out ${p}`,
-    diffShort: (d, abs) => ` · ${abs} ${over(d)}`,
+    diffShort: (d, abs) => ` · ${d > 0 ? 'House loss' : 'Rake'} ${abs}`,
     editInvalid: 'The buy-in cannot be empty or negative (0 for a dealer who only deals), and the final amount cannot be empty',
     editOk: a => `Balanced: final amounts total ${a}, equal to the total buy-in`,
     saveEdit: 'Save changes',
@@ -360,7 +358,7 @@ const STR = {
     sumRow: (name, buy, fin, net) => `${name}: bought in ${buy}, Banker pays ${fin}, net ${net}`,
     sumRowOpen: (name, buy) => `${name}: bought in ${buy}, final amount missing`,
     sumTotal: (bank, pay) => `Total bought in ${bank}; Banker pays out ${pay}`,
-    sumDiff: (d, abs) => `Note: ${abs} ${over(d)}`
+    sumDiff: (d, abs) => `${d > 0 ? 'House loss' : 'Rake'} ${abs}`
   }
 };
 

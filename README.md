@@ -10,7 +10,7 @@ A scoreboard for home Texas Hold'em nights. Track everyone's buy-ins during the 
 
 - **Buy-ins**: entered as money, and each player can open with a different amount. **Top up** adds any amount, **Return** hands chips back to the banker. Every entry is listed.
 - **Settlement**: enter each player's final amount and get their net result and what the banker pays out.
-- **Balance check**: warns you when the final amounts don't add up to the total bought in.
+- **Rake and loss**: when the final amounts are below the total bought in, the gap is shown as rake; when above, as a house loss.
 - **Bomb pot timer**: set an interval (say 20 or 30 minutes) and a notice tells you when the next hand is a bomb pot; restart the timer after the hand.
 - **Tournament**: a blind clock with a built-in schedule (about 2, 3 or 4 hours), level-up notices, breaks, an optional big blind ante, rebuys in the first 4 levels, finishing places and a prize split.
 - **Early leavers**: record what someone takes when they leave, so it is already filled in at the end.

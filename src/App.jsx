@@ -363,8 +363,8 @@ function Settle({ S, setS, onSave, pal, dark }) {
     );
   } else {
     banner = (
-      <motion.div className="banner bad" role="status" initial={{ x: -8 }} animate={{ x: 0 }} transition={{ type: 'spring', stiffness: 600, damping: 8 }}>
-        {t.badBanner(c.diff, money(Math.abs(c.diff)), money(c.totalFinal), money(c.totalBuy), true)}
+      <motion.div className={'banner ' + (c.diff > 0 ? 'bad' : 'rake')} role="status" initial={{ x: -8 }} animate={{ x: 0 }} transition={{ type: 'spring', stiffness: 600, damping: 8 }}>
+        {t.badBanner(c.diff, money(Math.abs(c.diff)), money(c.totalFinal), money(c.totalBuy))}
       </motion.div>
     );
   }
@@ -404,7 +404,7 @@ function Settle({ S, setS, onSave, pal, dark }) {
       <div className="row">
         <div className="grow">
           <Cta pal={pal} dark={dark} disabled={!c.allFilled} onClick={() => c.allFilled && onSave(cur, c)}>
-            {c.allFilled && c.diff !== 0 ? t.saveAnyway : t.saveRec}
+            {t.saveRec}
           </Cta>
         </div>
         <button type="button" className="btn ghost" onClick={() => copy(summaryText(cur))}>{t.copySummary}</button>
@@ -441,7 +441,7 @@ function GameTable({ g }) {
       </div>
       <div className="muted">
         {t.tableFoot(money(c.totalBuy), money(c.totalFinal))}
-        {c.diff !== 0 ? <span className="loss">{t.diffShort(c.diff, money(Math.abs(c.diff)))}</span> : null}
+        {c.diff !== 0 ? <span className={c.diff > 0 ? 'loss' : 'rake'}>{t.diffShort(c.diff, money(Math.abs(c.diff)))}</span> : null}
       </div>
     </>
   );
@@ -493,8 +493,8 @@ function GameEditor({ g, onSave, onCancel }) {
       ) : c.diff === 0 ? (
         <div className="banner ok" role="status">{t.editOk(money(c.totalFinal))}</div>
       ) : (
-        <div className="banner bad" role="status">
-          {t.badBanner(c.diff, money(Math.abs(c.diff)), money(c.totalFinal), money(c.totalBuy), false)}
+        <div className={'banner ' + (c.diff > 0 ? 'bad' : 'rake')} role="status">
+          {t.badBanner(c.diff, money(Math.abs(c.diff)), money(c.totalFinal), money(c.totalBuy))}
         </div>
       )}
       <div className="row">
